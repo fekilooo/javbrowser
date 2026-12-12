@@ -3,7 +3,7 @@ const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const nativeSource = readFileSync('app/src/main/java/com/example/javbrowser/MainActivity.kt', 'utf8');
-const start = nativeSource.indexOf('                    function startDirectRecording() {');
+const start = nativeSource.indexOf('                    function startCanvasRecorderFallback() {');
 const end = nativeSource.indexOf('\n                    window.__javStartStripchatDirectRecording', start);
 assert.ok(start >= 0 && end > start, 'Test must execute the actual embedded recorder startup function');
 const recorderSource = nativeSource.slice(start, end);
@@ -28,6 +28,7 @@ function fixture({unsupported = false, startError = false, writeError = false} =
         document: {createElement: () => ({getContext: () => ({drawImage() {}}), captureStream: () => canvasStream})},
         MediaRecorder: Recorder, location: {href: 'https://zt.stripchat.com/Fixture'},
         setInterval: () => 1, requestAnimationFrame: () => 2, stopDirectFramePump() {},
+        startMsePassthroughRecording: () => false,
         setRecordingState() {}, arrayBufferToBase64: () => 'AA==',
         finishDirectRecording: (...args) => finishes.push(args),
         stopDirectRecording: reason => stops.push(reason),
@@ -35,6 +36,7 @@ function fixture({unsupported = false, startError = false, writeError = false} =
             beginStripchatStreamRecording: () => true,
             finishStripchatStreamRecording: (...args) => finishes.push(args),
             appendStripchatStreamRecordingChunk: () => !writeError}};
+    context.window = context;
     vm.createContext(context);
     vm.runInContext(recorderSource, context);
     return context;

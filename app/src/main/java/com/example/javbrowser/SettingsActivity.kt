@@ -15,6 +15,7 @@ class SettingsActivity : LocalizedActivity() {
 
     private lateinit var switchLock: SwitchCompat
     private lateinit var switchScreenSecure: SwitchCompat
+    private lateinit var switchStripchatLiveNotify: SwitchCompat
     private lateinit var switchAlwaysInternalPlayer: SwitchCompat
     private lateinit var radioGroup: RadioGroup
     private lateinit var btnBack: Button
@@ -47,6 +48,7 @@ class SettingsActivity : LocalizedActivity() {
     companion object {
         private const val REQUEST_CODE_EXPORT_FAV = 3001
         private const val REQUEST_CODE_IMPORT_FAV = 3002
+        private const val REQUEST_CODE_NOTIFY_PERMISSION = 3003
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -72,6 +74,7 @@ class SettingsActivity : LocalizedActivity() {
 
         switchLock = findViewById(R.id.switch_lock)
         switchScreenSecure = findViewById(R.id.switch_screen_secure)
+        switchStripchatLiveNotify = findViewById(R.id.switch_stripchat_live_notify)
         switchAlwaysInternalPlayer = findViewById(R.id.switch_always_internal_player)
         radioGroup = findViewById(R.id.radio_group_icon)
         btnBack = findViewById(R.id.btn_back)
@@ -109,6 +112,7 @@ class SettingsActivity : LocalizedActivity() {
         // Load lock setting
         switchLock.isChecked = privacySettings.isLockEnabled
         switchScreenSecure.isChecked = privacySettings.isScreenSecure
+        switchStripchatLiveNotify.isChecked = privacySettings.stripchatLiveNotifyEnabled
         switchAlwaysInternalPlayer.isChecked = privacySettings.alwaysUseInternalPlayer
         etDoubleTapSeekSeconds.setText(privacySettings.doubleTapSeekSeconds.toString())
         etPlayerShortSeekSeconds.setText(privacySettings.playerShortSeekSeconds.toString())
@@ -152,6 +156,36 @@ class SettingsActivity : LocalizedActivity() {
                 LanguageManager.setPreference(this, language)
                 recreate()
             }
+        }
+
+        // Stripchat 書籤開播通知開關
+        switchStripchatLiveNotify.setOnCheckedChangeListener { _, isChecked ->
+            if (!isChecked) {
+                privacySettings.stripchatLiveNotifyEnabled = false
+                StripchatLiveNotificationWorker.syncSchedule(this)
+                Toast.makeText(
+                    this,
+                    t("已關閉 Stripchat 書籤開播通知", "Stripchat live notifications disabled"),
+                    Toast.LENGTH_SHORT
+                ).show()
+                return@setOnCheckedChangeListener
+            }
+
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                androidx.core.content.ContextCompat.checkSelfPermission(
+                    this,
+                    android.Manifest.permission.POST_NOTIFICATIONS
+                ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                androidx.core.app.ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                    REQUEST_CODE_NOTIFY_PERMISSION
+                )
+                return@setOnCheckedChangeListener
+            }
+
+            enableStripchatLiveNotifications()
         }
 
         // Lock switch
@@ -483,6 +517,41 @@ class SettingsActivity : LocalizedActivity() {
                 }
             } else {
                 Toast.makeText(this, "剪貼簿中沒有內容", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun enableStripchatLiveNotifications() {
+        privacySettings.stripchatLiveNotifyEnabled = true
+        StripchatLiveNotificationWorker.syncSchedule(this)
+        StripchatLiveNotificationWorker.triggerImmediateCheck(this)
+        Toast.makeText(
+            this,
+            t("已啟用 Stripchat 書籤開播通知（每 15 分鐘背景檢查）", "Stripchat live notifications enabled"),
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_CODE_NOTIFY_PERMISSION) {
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                enableStripchatLiveNotifications()
+            } else {
+                switchStripchatLiveNotify.isChecked = false
+                privacySettings.stripchatLiveNotifyEnabled = false
+                StripchatLiveNotificationWorker.syncSchedule(this)
+                Toast.makeText(
+                    this,
+                    t("需要通知權限才能發送主播開播提醒", "Notification permission is required for live alerts"),
+                    Toast.LENGTH_LONG
+                ).show()
             }
         }
     }

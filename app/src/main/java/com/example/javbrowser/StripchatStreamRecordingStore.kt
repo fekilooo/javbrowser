@@ -2,6 +2,10 @@ package com.example.javbrowser
 
 import android.content.ContentValues
 import android.content.Context
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMuxer
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -17,174 +21,1084 @@ import java.nio.ByteOrder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.atomic.AtomicInteger
 
 class StripchatStreamRecordingStore(private val context: Context) {
 
     data class FinishResult(val completed: Boolean, val message: String)
 
-    private var output: BufferedOutputStream? = null
-    private var descriptor: android.os.ParcelFileDescriptor? = null
-    private var outputUri: Uri? = null
-    private var recordId: String? = null
-    private var fileName: String = ""
-    private var bytesWritten = 0L
-    private var startedAtMs = 0L
+    companion object {
+        const val TRACK_MUXED = 0
+        const val TRACK_VIDEO = 1
+        const val TRACK_AUDIO = 2
+        const val TRACK_DIRECT_RAW = 3
+
+        const val FLAG_INIT = 1
+        const val FLAG_MEDIA = 2
+
+        const val MAX_CONCURRENT_MULTI_SESSIONS = 4
+
+        private const val PACKET_HEADER_SIZE = 8
+        private const val MAX_QUEUED_PACKETS = 512
+
+        @Volatile
+        private var instance: StripchatStreamRecordingStore? = null
+
+        fun getInstance(context: Context): StripchatStreamRecordingStore {
+            return instance ?: synchronized(this) {
+                instance ?: StripchatStreamRecordingStore(context.applicationContext).also { instance = it }
+            }
+        }
+    }
+
+    private enum class Mode {
+        NONE,
+        DIRECT_STREAM,
+        MSE_PASSTHROUGH,
+    }
+
+    private val writerExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "stripchat-rec-writer").apply {
+            priority = Thread.NORM_PRIORITY - 1
+        }
+    }
+    private val finalizeExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "stripchat-rec-finalize").apply {
+            priority = Thread.NORM_PRIORITY - 2
+        }
+    }
+    private val queuedPackets = AtomicInteger(0)
+    private val sessionSequence = AtomicInteger(1)
+
+    @Volatile
+    private var activeSession: RecordingSession? = null
+
+    private val multiSessions = ConcurrentHashMap<Int, RecordingSession>()
+    private val canceledRecordIds = ConcurrentHashMap.newKeySet<String>()
+
+    private class RecordingSession(
+        val mode: Mode,
+        val sessionId: Int,
+        val outputUri: Uri,
+        var recordId: String?,
+        val fileName: String,
+        val startedAtMs: Long,
+    ) {
+        var bytesWritten: Long = 0L
+
+        // DIRECT_STREAM 模式資源
+        var output: BufferedOutputStream? = null
+        var descriptor: android.os.ParcelFileDescriptor? = null
+
+        // MSE_PASSTHROUGH 模式資源
+        var mseMuxedFile: File? = null
+        var mseVideoFile: File? = null
+        var mseAudioFile: File? = null
+        var mseMuxedOut: BufferedOutputStream? = null
+        var mseVideoOut: BufferedOutputStream? = null
+        var mseAudioOut: BufferedOutputStream? = null
+        var mseMuxedHasInit = false
+        var mseVideoHasInit = false
+        var mseAudioHasInit = false
+        var mseMuxedBytes = 0L
+        var mseVideoBytes = 0L
+        var mseAudioBytes = 0L
+        var msePrimaryVideoSlot = -1
+        var msePrimaryAudioSlot = -1
+        var msePrimaryMuxedSlot = -1
+    }
 
     @Synchronized
     fun begin(mimeType: String, sourceUrl: String, width: Int, height: Int): Boolean {
-        if (output != null) return false
+        if (activeSession != null) return false
+        var session: RecordingSession? = null
         return try {
             val normalizedMime = if (mimeType.contains("mp4", ignoreCase = true)) "video/mp4" else "video/webm"
             val extension = if (normalizedMime == "video/mp4") "mp4" else "webm"
-            fileName = buildFileName(sourceUrl, extension)
-            outputUri = createPendingVideo(fileName, normalizedMime)
-            descriptor = context.contentResolver.openFileDescriptor(outputUri!!, "rw")
+            val name = buildFileName(sourceUrl, extension)
+            val uri = createPendingVideo(name, normalizedMime)
+            val sid = sessionSequence.incrementAndGet()
+            val created = RecordingSession(
+                mode = Mode.DIRECT_STREAM,
+                sessionId = sid,
+                outputUri = uri,
+                recordId = null,
+                fileName = name,
+                startedAtMs = System.currentTimeMillis(),
+            )
+            session = created
+            created.descriptor = context.contentResolver.openFileDescriptor(uri, "rw")
                 ?: error("無法建立錄影檔案")
-            output = BufferedOutputStream(FileOutputStream(descriptor!!.fileDescriptor), 512 * 1024)
-            bytesWritten = 0L
-            startedAtMs = System.currentTimeMillis()
+            created.output = BufferedOutputStream(FileOutputStream(created.descriptor!!.fileDescriptor), 512 * 1024)
 
             val resolution = if (width > 0 && height > 0) "${width}x${height}" else "原始畫質"
-            recordId = DownloadRepository.create(
+            val recId = DownloadRepository.create(
                 context,
-                fileName.substringBeforeLast('.'),
+                name.substringBeforeLast('.'),
                 sourceUrl = "stream-recording:$sourceUrl",
                 referer = sourceUrl,
                 cookieSourceUrl = sourceUrl
             ).id
-            recordId?.let { id ->
-                DownloadRepository.update(context, id) {
-                    it.copy(
-                        status = DownloadRepository.STATUS_DOWNLOADING,
-                        progress = 0,
-                        message = "直播影音錄製中 · $resolution",
-                        fileName = fileName,
-                        fileUri = outputUri.toString(),
-                        mimeType = normalizedMime
-                    )
-                }
+            created.recordId = recId
+            DownloadRepository.update(context, recId) {
+                it.copy(
+                    status = DownloadRepository.STATUS_DOWNLOADING,
+                    progress = 0,
+                    message = "直播影音錄製中 · $resolution",
+                    fileName = name,
+                    fileUri = uri.toString(),
+                    mimeType = normalizedMime
+                )
             }
+            activeSession = created
             android.util.Log.i("StripchatRecorder", "recording storage ready mime=$normalizedMime width=$width height=$height")
             true
         } catch (e: Exception) {
             android.util.Log.e("StripchatRecorder", "direct recording begin failed", e)
-            cleanupFailed()
+            session?.let(::cleanupSessionFailed)
             false
         }
     }
 
+    /**
+     * 啟動 MSE 原始串流無損直錄模式，回傳本次錄影的 sessionId（失敗回傳 0）。
+     */
     @Synchronized
-    fun appendBase64(base64: String): Boolean {
-        val stream = output ?: return false
+    fun beginMsePassthrough(sourceUrl: String, width: Int, height: Int): Int {
+        if (activeSession != null) return 0
+        val created = createMseSessionLocked(sourceUrl, width, height, prefixLabel = null) ?: return 0
+        activeSession = created
+        android.util.Log.i("StripchatRecorder", "MSE passthrough begin session=${created.sessionId} file=${created.fileName}")
+        return created.sessionId
+    }
+
+    /**
+     * 啟動多工位分格監看專用的 MSE 無損直錄工作階段（最多同時 4 路），回傳 sessionId（失敗回傳 0）。
+     */
+    @Synchronized
+    fun beginMultiMsePassthrough(
+        sourceUrl: String,
+        width: Int,
+        height: Int,
+        label: String? = null
+    ): Int {
+        if (multiSessions.size >= MAX_CONCURRENT_MULTI_SESSIONS) return 0
+        val created = createMseSessionLocked(sourceUrl, width, height, prefixLabel = label) ?: return 0
+        multiSessions[created.sessionId] = created
+        android.util.Log.i(
+            "StripchatRecorder",
+            "Multi MSE passthrough begin session=${created.sessionId} activeMulti=${multiSessions.size} file=${created.fileName}"
+        )
+        return created.sessionId
+    }
+
+    private fun createMseSessionLocked(
+        sourceUrl: String,
+        width: Int,
+        height: Int,
+        prefixLabel: String?
+    ): RecordingSession? {
+        var session: RecordingSession? = null
         return try {
-            val bytes = Base64.decode(base64, Base64.DEFAULT)
-            stream.write(bytes)
-            if (bytesWritten == 0L && bytes.isNotEmpty()) {
-                android.util.Log.i("StripchatRecorder", "first media chunk written bytes=${bytes.size}")
+            val stamp = System.currentTimeMillis()
+            val name = buildFileName(sourceUrl, "mp4")
+            val uri = createPendingVideo(name, "video/mp4")
+            val sid = sessionSequence.incrementAndGet()
+            val created = RecordingSession(
+                mode = Mode.MSE_PASSTHROUGH,
+                sessionId = sid,
+                outputUri = uri,
+                recordId = null,
+                fileName = name,
+                startedAtMs = stamp,
+            ).apply {
+                mseMuxedFile = File(context.cacheDir, "stripchat-mse-muxed-$stamp-$sid.mp4")
+                mseVideoFile = File(context.cacheDir, "stripchat-mse-video-$stamp-$sid.mp4")
+                mseAudioFile = File(context.cacheDir, "stripchat-mse-audio-$stamp-$sid.mp4")
             }
-            bytesWritten += bytes.size
-            true
-        } catch (e: Exception) {
-            android.util.Log.e("StripchatRecorder", "direct recording chunk failed", e)
-            false
-        }
-    }
+            session = created
+            if (activeSession == null && multiSessions.isEmpty()) {
+                queuedPackets.set(0)
+            }
 
-    @Synchronized
-    fun finish(success: Boolean, detail: String): FinishResult {
-        val uri = outputUri ?: return FinishResult(false, "目前沒有直播錄製")
-        var completed = success && bytesWritten > 0L
-        try {
-            output?.flush()
-        } catch (e: Exception) {
-            completed = false
-        }
-        runCatching { output?.close() }
-        runCatching { descriptor?.close() }
-        output = null
-        descriptor = null
-
-        val mimeType = if (fileName.endsWith(".mp4", true)) "video/mp4" else "video/webm"
-        val recordedDurationMs = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(1L)
-        val indexRebuilt = if (completed && mimeType == "video/mp4") {
-            runCatching { finalizeFragmentedMp4(uri, recordedDurationMs) }
-                .onFailure { android.util.Log.w("StripchatRecorder", "MP4 index finalize failed", it) }
-                .getOrDefault(false)
-        } else {
-            false
-        }
-        val message: String
-        if (completed) {
-            if (Build.VERSION.SDK_INT >= 29) {
-                context.contentResolver.update(
-                    uri,
-                    ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
-                    null,
-                    null
+            val resolution = if (width > 0 && height > 0) "${width}x${height}" else "原始畫質"
+            val statusMessage = if (prefixLabel.isNullOrBlank()) {
+                "直播無損直錄中 · $resolution"
+            } else {
+                "$prefixLabel · 無損直錄中 · $resolution"
+            }
+            val recId = DownloadRepository.create(
+                context,
+                name.substringBeforeLast('.'),
+                sourceUrl = "stream-recording:$sourceUrl",
+                referer = sourceUrl,
+                cookieSourceUrl = sourceUrl
+            ).id
+            created.recordId = recId
+            DownloadRepository.update(context, recId) {
+                it.copy(
+                    status = DownloadRepository.STATUS_DOWNLOADING,
+                    progress = 0,
+                    message = statusMessage,
+                    fileName = name,
+                    fileUri = uri.toString(),
+                    mimeType = "video/mp4"
                 )
             }
-            val actualSize = queryFileSize(uri).takeIf { it > 0L } ?: bytesWritten
-            recordId?.let { id ->
-                DownloadRepository.update(context, id) {
-                    val completionMessage = when {
-                        detail.contains("私人秀") -> "公開直播已結束 · 錄製完成"
-                        detail.contains("下播") -> "主播已下播 · 錄製完成"
-                        else -> "直播影音錄製完成"
-                    }
-                    it.copy(
-                        status = DownloadRepository.STATUS_COMPLETED,
-                        progress = 100,
-                        message = if (indexRebuilt) "$completionMessage · 已建立播放索引" else completionMessage,
-                        fileName = fileName,
-                        fileUri = uri.toString(),
-                        fileSizeBytes = actualSize,
-                        mimeType = mimeType,
-                        completedAt = System.currentTimeMillis()
-                    )
-                }
-            }
-            message = if (detail.isBlank()) {
-                "錄製完成：$fileName"
-            } else {
-                "錄製完成：$fileName（$detail）"
-            }
-        } else {
-            runCatching { context.contentResolver.delete(uri, null, null) }
-            recordId?.let { id ->
-                DownloadRepository.update(context, id) {
-                    it.copy(
-                        status = DownloadRepository.STATUS_FAILED,
-                        progress = 0,
-                        message = detail.ifBlank { "直播影音錄製失敗" }
-                    )
-                }
-            }
-            message = detail.ifBlank { "錄製失敗或沒有影音資料" }
+            created
+        } catch (e: Exception) {
+            android.util.Log.e("StripchatRecorder", "MSE passthrough begin failed", e)
+            session?.let(::cleanupSessionFailed)
+            null
         }
-
-        android.util.Log.i("StripchatRecorder", "recording finalized completed=$completed bytes=$bytesWritten durationMs=$recordedDurationMs")
-        outputUri = null
-        recordId = null
-        fileName = ""
-        bytesWritten = 0L
-        startedAtMs = 0L
-        return FinishResult(completed, message)
     }
 
-    @Synchronized
-    fun isActive(): Boolean = output != null
+    fun currentSessionId(): Int = activeSession?.sessionId ?: 0
 
-    private fun cleanupFailed() {
-        runCatching { output?.close() }
-        runCatching { descriptor?.close() }
-        outputUri?.let { uri -> runCatching { context.contentResolver.delete(uri, null, null) } }
-        output = null
-        descriptor = null
-        outputUri = null
-        recordId = null
-        fileName = ""
-        bytesWritten = 0L
-        startedAtMs = 0L
+    fun isSessionActive(sessionId: Int): Boolean {
+        if (sessionId <= 0) return false
+        return activeSession?.sessionId == sessionId || multiSessions.containsKey(sessionId)
+    }
+
+    fun activeMultiSessionCount(): Int = multiSessions.size
+
+    /**
+     * 非同步接收來自 WebView WebMessageListener 的二進位封包（不阻塞 UI 執行緒）。
+     * 封包前 8 bytes 為標頭：[trackKind(1), flags(1), slotId(2), sessionId(4)]，後續為原始二進位資料。
+     */
+    fun enqueueBinaryPacket(packet: ByteArray) {
+        if (packet.size <= PACKET_HEADER_SIZE) return
+        val sessionId = readInt32BE(packet, 4)
+        val session = activeSession?.takeIf { it.sessionId == sessionId }
+            ?: multiSessions[sessionId]
+            ?: return
+        if (queuedPackets.incrementAndGet() > MAX_QUEUED_PACKETS) {
+            queuedPackets.decrementAndGet()
+            android.util.Log.w("StripchatRecorder", "dropping packet due to queue backpressure")
+            return
+        }
+        writerExecutor.execute {
+            try {
+                processBinaryPacketLocked(session, packet)
+            } finally {
+                queuedPackets.decrementAndGet()
+            }
+        }
+    }
+
+    private fun processBinaryPacketLocked(session: RecordingSession, packet: ByteArray) {
+        synchronized<Unit>(session) {
+            if (activeSession !== session && multiSessions[session.sessionId] !== session) return
+            val sessionId = readInt32BE(packet, 4)
+            if (sessionId != session.sessionId) return
+            val trackKind = packet[0].toInt() and 0xFF
+            val flags = packet[1].toInt() and 0xFF
+            val slotId = ((packet[2].toInt() and 0xFF) shl 8) or (packet[3].toInt() and 0xFF)
+            val payloadOffset = PACKET_HEADER_SIZE
+            val payloadLength = packet.size - payloadOffset
+            if (payloadLength <= 0) return
+
+            if (session.mode == Mode.DIRECT_STREAM && trackKind == TRACK_DIRECT_RAW) {
+                val stream = session.output ?: return
+                try {
+                    stream.write(packet, payloadOffset, payloadLength)
+                    if (session.bytesWritten == 0L) {
+                        android.util.Log.i("StripchatRecorder", "first direct binary chunk written bytes=$payloadLength")
+                    }
+                    session.bytesWritten += payloadLength
+                } catch (e: Exception) {
+                    android.util.Log.e("StripchatRecorder", "direct binary chunk failed", e)
+                }
+                return
+            }
+
+            if (session.mode != Mode.MSE_PASSTHROUGH) return
+
+            val isInit = (flags and FLAG_INIT) != 0
+            val isMedia = (flags and FLAG_MEDIA) != 0
+
+            try {
+                when (trackKind) {
+                    TRACK_MUXED -> {
+                        if (session.msePrimaryMuxedSlot == -1 && isInit) session.msePrimaryMuxedSlot = slotId
+                        if (session.msePrimaryMuxedSlot != -1 && slotId != session.msePrimaryMuxedSlot) return
+                        if (!session.mseMuxedHasInit) {
+                            if (!isInit) return
+                            session.mseMuxedOut = BufferedOutputStream(FileOutputStream(session.mseMuxedFile!!, false), 256 * 1024)
+                            session.mseMuxedOut!!.write(packet, payloadOffset, payloadLength)
+                            session.mseMuxedHasInit = true
+                            session.mseMuxedBytes += payloadLength
+                            session.bytesWritten += payloadLength
+                        } else if (isMedia) {
+                            session.mseMuxedOut?.write(packet, payloadOffset, payloadLength)
+                            if (session.mseMuxedBytes < 4096L) {
+                                android.util.Log.i("StripchatRecorder", "first MSE muxed chunk written bytes=$payloadLength")
+                            }
+                            session.mseMuxedBytes += payloadLength
+                            session.bytesWritten += payloadLength
+                        }
+                    }
+                    TRACK_VIDEO -> {
+                        if (session.msePrimaryVideoSlot == -1 && isInit) session.msePrimaryVideoSlot = slotId
+                        if (session.msePrimaryVideoSlot != -1 && slotId != session.msePrimaryVideoSlot) return
+                        if (!session.mseVideoHasInit) {
+                            if (!isInit) return
+                            session.mseVideoOut = BufferedOutputStream(FileOutputStream(session.mseVideoFile!!, false), 256 * 1024)
+                            session.mseVideoOut!!.write(packet, payloadOffset, payloadLength)
+                            session.mseVideoHasInit = true
+                            session.mseVideoBytes += payloadLength
+                            session.bytesWritten += payloadLength
+                        } else if (isMedia) {
+                            session.mseVideoOut?.write(packet, payloadOffset, payloadLength)
+                            if (session.mseVideoBytes < 4096L) {
+                                android.util.Log.i("StripchatRecorder", "first MSE video chunk written bytes=$payloadLength")
+                            }
+                            session.mseVideoBytes += payloadLength
+                            session.bytesWritten += payloadLength
+                        }
+                    }
+                    TRACK_AUDIO -> {
+                        if (session.msePrimaryAudioSlot == -1 && isInit) session.msePrimaryAudioSlot = slotId
+                        if (session.msePrimaryAudioSlot != -1 && slotId != session.msePrimaryAudioSlot) return
+                        if (!session.mseAudioHasInit) {
+                            if (!isInit) return
+                            session.mseAudioOut = BufferedOutputStream(FileOutputStream(session.mseAudioFile!!, false), 128 * 1024)
+                            session.mseAudioOut!!.write(packet, payloadOffset, payloadLength)
+                            session.mseAudioHasInit = true
+                            session.mseAudioBytes += payloadLength
+                            session.bytesWritten += payloadLength
+                        } else if (isMedia) {
+                            session.mseAudioOut?.write(packet, payloadOffset, payloadLength)
+                            session.mseAudioBytes += payloadLength
+                            session.bytesWritten += payloadLength
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("StripchatRecorder", "MSE chunk write failed track=$trackKind", e)
+            }
+        }
+    }
+
+    fun appendBase64(base64: String): Boolean {
+        val session = activeSession ?: return false
+        synchronized(session) {
+            if (activeSession !== session) return false
+            val stream = session.output ?: return false
+            return try {
+                val bytes = Base64.decode(base64, Base64.DEFAULT)
+                stream.write(bytes)
+                if (session.bytesWritten == 0L && bytes.isNotEmpty()) {
+                    android.util.Log.i("StripchatRecorder", "first media chunk written bytes=${bytes.size}")
+                }
+                session.bytesWritten += bytes.size
+                true
+            } catch (e: Exception) {
+                android.util.Log.e("StripchatRecorder", "direct recording chunk failed", e)
+                false
+            }
+        }
+    }
+
+    /**
+     * 供前端確認 MSE 直錄是否已經實際收到影音資料。
+     */
+    fun hasReceivedMseMedia(): Boolean {
+        val session = activeSession ?: return false
+        return hasSessionReceivedMseMedia(session)
+    }
+
+    /**
+     * 供多工位確認指定 sessionId 的 MSE 直錄是否已經實際收到影音資料。
+     */
+    fun hasReceivedMseMedia(sessionId: Int): Boolean {
+        if (sessionId <= 0) return false
+        val session = multiSessions[sessionId]
+            ?: activeSession?.takeIf { it.sessionId == sessionId }
+            ?: return false
+        return hasSessionReceivedMseMedia(session)
+    }
+
+    private fun hasSessionReceivedMseMedia(session: RecordingSession): Boolean {
+        if (session.mode != Mode.MSE_PASSTHROUGH) return false
+        return synchronized(session) {
+            session.mseMuxedBytes > 4096L || session.mseVideoBytes > 4096L
+        }
+    }
+
+    /**
+     * 立即抽離目前錄影工作階段並將封裝轉至背景執行緒，不阻塞 WebView / UI 操作；
+     * 回傳 true 表示已接受並進入背景封裝，false 表示目前沒有進行中的錄影。
+     */
+    fun finishAsync(success: Boolean, detail: String, onFinished: (FinishResult) -> Unit): Boolean {
+        val session = synchronized(this) {
+            val current = activeSession ?: return false
+            activeSession = null
+            current
+        }
+        dispatchFinishAsync(session, success, detail, onFinished)
+        return true
+    }
+
+    /**
+     * 非同步結束指定的多工位錄影工作階段並於背景封裝完成。
+     */
+    fun finishMultiAsync(
+        sessionId: Int,
+        success: Boolean,
+        detail: String,
+        onFinished: (FinishResult) -> Unit
+    ): Boolean {
+        if (sessionId <= 0) return false
+        val session = multiSessions.remove(sessionId) ?: return false
+        dispatchFinishAsync(session, success, detail, onFinished)
+        return true
+    }
+
+    private fun dispatchFinishAsync(
+        session: RecordingSession,
+        success: Boolean,
+        detail: String,
+        onFinished: (FinishResult) -> Unit
+    ) {
+        val hasAnyBytes = synchronized(session) { session.bytesWritten > 0L }
+        val isCanceled = session.recordId?.let { canceledRecordIds.contains(it) } == true
+        if (success && hasAnyBytes && !isCanceled) {
+            session.recordId?.let { id ->
+                DownloadRepository.update(context, id) {
+                    it.copy(
+                        status = DownloadRepository.STATUS_DOWNLOADING,
+                        progress = 95,
+                        message = "正在背景封裝影片…",
+                    )
+                }
+            }
+        }
+        finalizeExecutor.execute {
+            val result = runCatching {
+                val drainFuture: Future<*> = writerExecutor.submit {}
+                runCatching { drainFuture.get() }
+                finalizeSession(session, success, detail)
+            }.getOrElse { error ->
+                android.util.Log.e("StripchatRecorder", "background finalize crashed", error)
+                FinishResult(false, error.message ?: "背景封裝失敗")
+            }
+            onFinished(result)
+        }
+    }
+
+    fun finish(success: Boolean, detail: String): FinishResult {
+        val session = synchronized(this) {
+            val current = activeSession ?: return FinishResult(false, "目前沒有直播錄製")
+            activeSession = null
+            current
+        }
+        val drainFuture: Future<*> = writerExecutor.submit {}
+        runCatching { drainFuture.get() }
+        return finalizeSession(session, success, detail)
+    }
+
+    private fun finalizeSession(session: RecordingSession, success: Boolean, detail: String): FinishResult {
+        synchronized(session) {
+            val rid = session.recordId
+            if (rid != null && canceledRecordIds.contains(rid)) {
+                cleanupSessionFailed(session)
+                canceledRecordIds.remove(rid)
+                return FinishResult(false, "已取消並刪除")
+            }
+
+            val mode = session.mode
+            val uri = session.outputUri
+            val mimeType = if (session.fileName.endsWith(".mp4", true)) "video/mp4" else "video/webm"
+            val recordedDurationMs = (System.currentTimeMillis() - session.startedAtMs).coerceAtLeast(1L)
+
+            var completed: Boolean
+            var indexRebuilt = false
+            var finalizedBytes = 0L
+
+            if (mode == Mode.MSE_PASSTHROUGH) {
+                runCatching { session.mseMuxedOut?.flush() }
+                runCatching { session.mseVideoOut?.flush() }
+                runCatching { session.mseAudioOut?.flush() }
+                runCatching { session.mseMuxedOut?.close() }
+                runCatching { session.mseVideoOut?.close() }
+                runCatching { session.mseAudioOut?.close() }
+                session.mseMuxedOut = null
+                session.mseVideoOut = null
+                session.mseAudioOut = null
+
+                val hasMedia = success && (session.mseMuxedBytes > 0L || session.mseVideoBytes > 0L)
+                completed = false
+                if (hasMedia) {
+                    val writtenBytes = runCatching {
+                        finalizeMseToUri(session, recordedDurationMs)
+                    }.onFailure {
+                        android.util.Log.w("StripchatRecorder", "MSE finalize failed", it)
+                    }.getOrDefault(0L)
+                    completed = writtenBytes > 0L
+                    indexRebuilt = completed
+                    finalizedBytes = writtenBytes
+                }
+                deleteMseTempFiles(session)
+            } else {
+                completed = success && session.bytesWritten > 0L
+                try {
+                    session.output?.flush()
+                } catch (e: Exception) {
+                    completed = false
+                }
+                runCatching { session.output?.close() }
+                runCatching { session.descriptor?.close() }
+                session.output = null
+                session.descriptor = null
+
+                indexRebuilt = if (completed && mimeType == "video/mp4") {
+                    runCatching { finalizeFragmentedMp4(uri, recordedDurationMs) }
+                        .onFailure { android.util.Log.w("StripchatRecorder", "MP4 index finalize failed", it) }
+                        .getOrDefault(false)
+                } else {
+                    false
+                }
+            }
+
+            if (rid != null && canceledRecordIds.contains(rid)) {
+                cleanupSessionFailed(session)
+                canceledRecordIds.remove(rid)
+                return FinishResult(false, "已取消並刪除")
+            }
+
+            val message: String
+            if (completed) {
+                if (Build.VERSION.SDK_INT >= 29) {
+                    context.contentResolver.update(
+                        uri,
+                        ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
+                        null,
+                        null
+                    )
+                }
+                val actualSize = finalizedBytes.takeIf { it > 0L }
+                    ?: queryFileSize(uri).takeIf { it > 0L }
+                    ?: session.bytesWritten
+                session.recordId?.let { id ->
+                    DownloadRepository.update(context, id) {
+                        val completionMessage = when {
+                            detail.contains("私人秀") -> "公開直播已結束 · 錄製完成"
+                            detail.contains("下播") -> "主播已下播 · 錄製完成"
+                            mode == Mode.MSE_PASSTHROUGH -> "直播無損錄製完成"
+                            else -> "直播影音錄製完成"
+                        }
+                        it.copy(
+                            status = DownloadRepository.STATUS_COMPLETED,
+                            progress = 100,
+                            message = if (indexRebuilt) "$completionMessage · 已建立播放索引" else completionMessage,
+                            fileName = session.fileName,
+                            fileUri = uri.toString(),
+                            fileSizeBytes = actualSize,
+                            mimeType = mimeType,
+                            completedAt = System.currentTimeMillis()
+                        )
+                    }
+                }
+                message = if (detail.isBlank()) {
+                    "錄製完成：${session.fileName}"
+                } else {
+                    "錄製完成：${session.fileName}（$detail）"
+                }
+            } else {
+                runCatching { context.contentResolver.delete(uri, null, null) }
+                session.recordId?.let { id ->
+                    DownloadRepository.update(context, id) {
+                        it.copy(
+                            status = DownloadRepository.STATUS_FAILED,
+                            progress = 0,
+                            message = detail.ifBlank { "直播影音錄製失敗" }
+                        )
+                    }
+                }
+                message = detail.ifBlank { "錄製失敗或沒有影音資料" }
+            }
+
+            android.util.Log.i(
+                "StripchatRecorder",
+                "recording finalized session=${session.sessionId} mode=$mode completed=$completed bytes=${session.bytesWritten} durationMs=$recordedDurationMs"
+            )
+            return FinishResult(completed, message)
+        }
+    }
+
+    fun isActive(): Boolean = activeSession != null
+
+    /**
+     * 依 DownloadRepository recordId 中止進行中或背景封裝中的錄影工作階段，並於背景清理暫存檔。
+     */
+    fun cancelRecordById(recordId: String) {
+        if (recordId.isBlank()) return
+        canceledRecordIds.add(recordId)
+        val toAbort = mutableListOf<RecordingSession>()
+        synchronized(this) {
+            activeSession?.takeIf { it.recordId == recordId }?.let { current ->
+                activeSession = null
+                toAbort.add(current)
+            }
+            val it = multiSessions.entries.iterator()
+            while (it.hasNext()) {
+                val entry = it.next()
+                if (entry.value.recordId == recordId) {
+                    toAbort.add(entry.value)
+                    it.remove()
+                }
+            }
+        }
+        toAbort.forEach(::dispatchAbortSilently)
+    }
+
+    /**
+     * 靜默取消目前錄影（用於 MSE 無資料時自動無縫退回備援錄影，不顯示失敗提示）。
+     */
+    fun abortSilently() {
+        val session = synchronized(this) {
+            val current = activeSession ?: return
+            activeSession = null
+            current
+        }
+        dispatchAbortSilently(session)
+    }
+
+    /**
+     * 靜默取消指定的多工位錄影工作階段。
+     */
+    fun abortMultiSilently(sessionId: Int) {
+        if (sessionId <= 0) return
+        val session = multiSessions.remove(sessionId) ?: return
+        dispatchAbortSilently(session)
+    }
+
+    private fun dispatchAbortSilently(session: RecordingSession) {
+        finalizeExecutor.execute {
+            val drainFuture: Future<*> = writerExecutor.submit {}
+            runCatching { drainFuture.get() }
+            synchronized(session) {
+                val id = session.recordId
+                cleanupSessionFailed(session)
+                if (id != null) {
+                    runCatching { DownloadRepository.remove(context, id) }
+                }
+            }
+        }
+    }
+
+    private fun cleanupSessionFailed(session: RecordingSession) {
+        synchronized(session) {
+            runCatching { session.output?.close() }
+            runCatching { session.descriptor?.close() }
+            runCatching { session.mseMuxedOut?.close() }
+            runCatching { session.mseVideoOut?.close() }
+            runCatching { session.mseAudioOut?.close() }
+            deleteMseTempFiles(session)
+            runCatching { context.contentResolver.delete(session.outputUri, null, null) }
+            session.output = null
+            session.descriptor = null
+            session.mseMuxedOut = null
+            session.mseVideoOut = null
+            session.mseAudioOut = null
+        }
+    }
+
+    private fun deleteMseTempFiles(session: RecordingSession) {
+        runCatching { session.mseMuxedFile?.delete() }
+        runCatching { session.mseVideoFile?.delete() }
+        runCatching { session.mseAudioFile?.delete() }
+        session.mseMuxedFile = null
+        session.mseVideoFile = null
+        session.mseAudioFile = null
+        session.mseMuxedHasInit = false
+        session.mseVideoHasInit = false
+        session.mseAudioHasInit = false
+        session.mseMuxedBytes = 0L
+        session.mseVideoBytes = 0L
+        session.mseAudioBytes = 0L
+        session.msePrimaryVideoSlot = -1
+        session.msePrimaryAudioSlot = -1
+        session.msePrimaryMuxedSlot = -1
+    }
+
+    private fun readInt32BE(data: ByteArray, offset: Int): Int {
+        return ((data[offset].toInt() and 0xFF) shl 24) or
+            ((data[offset + 1].toInt() and 0xFF) shl 16) or
+            ((data[offset + 2].toInt() and 0xFF) shl 8) or
+            (data[offset + 3].toInt() and 0xFF)
+    }
+
+    /**
+     * 將 MSE 錄下的無損 fMP4 軌道（單軌 muxed 或雙軌 video+audio）透過 MediaExtractor + MediaMuxer
+     * 無損封裝為標準可 seek MP4；API 26+ 優先直寫 MediaStore FileDescriptor 省去二次複製，
+     * 失敗時退回暫存檔轉寫或原始 fMP4 補索引。
+     */
+    private fun finalizeMseToUri(session: RecordingSession, durationMs: Long): Long {
+        val muxed = session.mseMuxedFile?.takeIf { session.mseMuxedHasInit && session.mseMuxedBytes > 0L && it.exists() }
+        val video = session.mseVideoFile?.takeIf { session.mseVideoHasInit && session.mseVideoBytes > 0L && it.exists() }
+        val audio = session.mseAudioFile?.takeIf { session.mseAudioHasInit && session.mseAudioBytes > 0L && it.exists() }
+        if (muxed == null && video == null) return 0L
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            var directStatSize = 0L
+            val directOk = runCatching {
+                context.contentResolver.openFileDescriptor(session.outputUri, "rw")?.use { pfd ->
+                    val muxer = MediaMuxer(pfd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                    val ok = when {
+                        muxed != null -> remuxSingleFileToMuxer(muxed, muxer)
+                        video != null -> remuxSeparateTracksToMuxer(video, audio, muxer)
+                        else -> false
+                    }
+                    if (ok) directStatSize = pfd.statSize
+                    ok
+                } ?: false
+            }.onFailure {
+                android.util.Log.w("StripchatRecorder", "direct MediaMuxer fd write failed, fallback to temp file", it)
+            }.getOrDefault(false)
+            if (directOk) {
+                val finalSize = queryFileSize(session.outputUri).takeIf { it > 0L }
+                    ?: directStatSize.takeIf { it > 0L }
+                    ?: session.bytesWritten
+                android.util.Log.i(
+                    "StripchatRecorder",
+                    "MSE lossless remux direct-fd ok size=$finalSize muxed=${muxed != null} audio=${audio != null}"
+                )
+                return finalSize
+            }
+        }
+
+        val remuxOut = File.createTempFile("stripchat-remux-", ".mp4", context.cacheDir)
+        try {
+            val muxer = MediaMuxer(remuxOut.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val remuxed = when {
+                muxed != null -> remuxSingleFileToMuxer(muxed, muxer)
+                video != null -> remuxSeparateTracksToMuxer(video, audio, muxer)
+                else -> false
+            }
+            val remuxSize = remuxOut.length()
+            if (remuxed && remuxSize > 0L) {
+                context.contentResolver.openOutputStream(session.outputUri, "rwt")?.use { dest ->
+                    remuxOut.inputStream().buffered().use { src -> src.copyTo(dest, 1024 * 1024) }
+                } ?: return 0L
+                android.util.Log.i(
+                    "StripchatRecorder",
+                    "MSE lossless remux ok size=$remuxSize muxed=${muxed != null} audio=${audio != null}"
+                )
+                return remuxSize
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("StripchatRecorder", "MSE MediaMuxer remux failed, falling back to raw fMP4", e)
+        } finally {
+            remuxOut.delete()
+        }
+
+        val fallbackSource = muxed ?: video ?: return 0L
+        context.contentResolver.openOutputStream(session.outputUri, "rwt")?.use { dest ->
+            fallbackSource.inputStream().buffered().use { src -> src.copyTo(dest, 1024 * 1024) }
+        } ?: return 0L
+        runCatching { finalizeFragmentedMp4(session.outputUri, durationMs) }
+        return queryFileSize(session.outputUri).takeIf { it > 0L } ?: fallbackSource.length()
+    }
+
+    private fun remuxSingleFileToMuxer(sourceFile: File, muxer: MediaMuxer): Boolean {
+        val extractor = MediaExtractor()
+        var muxerStarted = false
+        try {
+            extractor.setDataSource(sourceFile.absolutePath)
+            val trackCount = extractor.trackCount
+            if (trackCount <= 0) return false
+
+            var videoSrcIndex = -1
+            var audioSrcIndex = -1
+            for (i in 0 until trackCount) {
+                val format = extractor.getTrackFormat(i)
+                val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("video/") && videoSrcIndex < 0) videoSrcIndex = i
+                else if (mime.startsWith("audio/") && audioSrcIndex < 0) audioSrcIndex = i
+            }
+            if (videoSrcIndex < 0) return false
+
+            val trackMap = HashMap<Int, Int>()
+            val videoFormat = extractor.getTrackFormat(videoSrcIndex)
+            val videoMime = videoFormat.getString(MediaFormat.KEY_MIME).orEmpty()
+            val muxVideoTrack = muxer.addTrack(videoFormat)
+            trackMap[videoSrcIndex] = muxVideoTrack
+            extractor.selectTrack(videoSrcIndex)
+
+            if (audioSrcIndex >= 0) {
+                val audioFormat = extractor.getTrackFormat(audioSrcIndex)
+                trackMap[audioSrcIndex] = muxer.addTrack(audioFormat)
+                extractor.selectTrack(audioSrcIndex)
+            }
+
+            muxer.start()
+            muxerStarted = true
+
+            val buffer = ByteBuffer.allocate(estimateMaxBufferSize(videoFormat))
+            val info = MediaCodec.BufferInfo()
+            var basePtsUs = -1L
+            var videoStarted = false
+            val lastPtsByTrack = HashMap<Int, Long>()
+            var writtenSamples = 0
+
+            while (true) {
+                val srcTrack = extractor.sampleTrackIndex
+                if (srcTrack < 0) break
+                val dstTrack = trackMap[srcTrack]
+                if (dstTrack == null) {
+                    extractor.advance()
+                    continue
+                }
+                val sampleSize = extractor.readSampleData(buffer, 0)
+                if (sampleSize < 0) break
+                val rawPtsUs = extractor.sampleTime
+                val containerSync = (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0
+                val isKeyFrame = if (srcTrack == videoSrcIndex) {
+                    isTrueVideoKeyFrame(videoMime, buffer, sampleSize, containerSync)
+                } else {
+                    false
+                }
+
+                if (!videoStarted) {
+                    if (srcTrack == videoSrcIndex && isKeyFrame && rawPtsUs >= 0L) {
+                        videoStarted = true
+                        basePtsUs = rawPtsUs
+                    } else {
+                        extractor.advance()
+                        continue
+                    }
+                }
+                if (rawPtsUs < basePtsUs && srcTrack != videoSrcIndex) {
+                    extractor.advance()
+                    continue
+                }
+
+                var ptsUs = (rawPtsUs - basePtsUs).coerceAtLeast(0L)
+                val prevPts = lastPtsByTrack[dstTrack]
+                if (prevPts != null && ptsUs <= prevPts) {
+                    ptsUs = prevPts + 1L
+                }
+                lastPtsByTrack[dstTrack] = ptsUs
+
+                info.offset = 0
+                info.size = sampleSize
+                info.presentationTimeUs = ptsUs
+                info.flags = if (isKeyFrame) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                muxer.writeSampleData(dstTrack, buffer, info)
+                writtenSamples++
+                extractor.advance()
+            }
+            return writtenSamples > 0
+        } finally {
+            runCatching { if (muxerStarted) muxer.stop() }
+            runCatching { muxer.release() }
+            runCatching { extractor.release() }
+        }
+    }
+
+    private fun remuxSeparateTracksToMuxer(videoFile: File, audioFile: File?, muxer: MediaMuxer): Boolean {
+        val videoExtractor = MediaExtractor()
+        val audioExtractor = if (audioFile != null) MediaExtractor() else null
+        var muxerStarted = false
+        try {
+            videoExtractor.setDataSource(videoFile.absolutePath)
+            val videoSrcIndex = findTrackIndex(videoExtractor, "video/")
+            if (videoSrcIndex < 0) return false
+            val videoFormat = videoExtractor.getTrackFormat(videoSrcIndex)
+            val videoMime = videoFormat.getString(MediaFormat.KEY_MIME).orEmpty()
+            videoExtractor.selectTrack(videoSrcIndex)
+
+            var audioSrcIndex = -1
+            var audioFormat: MediaFormat? = null
+            if (audioExtractor != null && audioFile != null) {
+                runCatching {
+                    audioExtractor.setDataSource(audioFile.absolutePath)
+                    val idx = findTrackIndex(audioExtractor, "audio/")
+                    if (idx >= 0) {
+                        audioSrcIndex = idx
+                        audioFormat = audioExtractor.getTrackFormat(idx)
+                        audioExtractor.selectTrack(idx)
+                    }
+                }
+            }
+
+            val muxVideoTrack = muxer.addTrack(videoFormat)
+            val muxAudioTrack = if (audioFormat != null) muxer.addTrack(audioFormat!!) else -1
+            muxer.start()
+            muxerStarted = true
+
+            val videoBuffer = ByteBuffer.allocate(estimateMaxBufferSize(videoFormat))
+            val info = MediaCodec.BufferInfo()
+            var videoBasePtsUs = -1L
+            var lastVideoPtsUs = -1L
+            var writtenVideo = 0
+
+            while (true) {
+                val sampleSize = videoExtractor.readSampleData(videoBuffer, 0)
+                if (sampleSize < 0) break
+                val rawPtsUs = videoExtractor.sampleTime
+                val containerSync = (videoExtractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0
+                val isKeyFrame = isTrueVideoKeyFrame(videoMime, videoBuffer, sampleSize, containerSync)
+                if (videoBasePtsUs < 0L) {
+                    if (!isKeyFrame || rawPtsUs < 0L) {
+                        videoExtractor.advance()
+                        continue
+                    }
+                    videoBasePtsUs = rawPtsUs
+                }
+                var ptsUs = (rawPtsUs - videoBasePtsUs).coerceAtLeast(0L)
+                if (lastVideoPtsUs >= 0L && ptsUs <= lastVideoPtsUs) {
+                    ptsUs = lastVideoPtsUs + 1L
+                }
+                lastVideoPtsUs = ptsUs
+                info.offset = 0
+                info.size = sampleSize
+                info.presentationTimeUs = ptsUs
+                info.flags = if (isKeyFrame) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                muxer.writeSampleData(muxVideoTrack, videoBuffer, info)
+                writtenVideo++
+                videoExtractor.advance()
+            }
+            if (writtenVideo == 0) return false
+
+            if (audioExtractor != null && muxAudioTrack >= 0 && audioSrcIndex >= 0) {
+                val audioBuffer = ByteBuffer.allocate(256 * 1024)
+                var audioBasePtsUs = -1L
+                var lastAudioPtsUs = -1L
+                while (true) {
+                    val sampleSize = audioExtractor.readSampleData(audioBuffer, 0)
+                    if (sampleSize < 0) break
+                    val rawPtsUs = audioExtractor.sampleTime
+                    if (rawPtsUs < 0L) {
+                        audioExtractor.advance()
+                        continue
+                    }
+                    if (audioBasePtsUs < 0L) {
+                        audioBasePtsUs = if (kotlin.math.abs(rawPtsUs - videoBasePtsUs) <= 10_000_000L) {
+                            videoBasePtsUs
+                        } else {
+                            rawPtsUs
+                        }
+                    }
+                    if (rawPtsUs < audioBasePtsUs) {
+                        audioExtractor.advance()
+                        continue
+                    }
+                    var ptsUs = (rawPtsUs - audioBasePtsUs).coerceAtLeast(0L)
+                    if (lastAudioPtsUs >= 0L && ptsUs <= lastAudioPtsUs) {
+                        ptsUs = lastAudioPtsUs + 1L
+                    }
+                    lastAudioPtsUs = ptsUs
+                    info.offset = 0
+                    info.size = sampleSize
+                    info.presentationTimeUs = ptsUs
+                    info.flags = 0
+                    muxer.writeSampleData(muxAudioTrack, audioBuffer, info)
+                    audioExtractor.advance()
+                }
+            }
+            return true
+        } finally {
+            runCatching { if (muxerStarted) muxer.stop() }
+            runCatching { muxer.release() }
+            runCatching { videoExtractor.release() }
+            runCatching { audioExtractor?.release() }
+        }
+    }
+
+    private fun findTrackIndex(extractor: MediaExtractor, mimePrefix: String): Int {
+        for (i in 0 until extractor.trackCount) {
+            val mime = extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME).orEmpty()
+            if (mime.startsWith(mimePrefix)) return i
+        }
+        return -1
+    }
+
+    private fun estimateMaxBufferSize(format: MediaFormat): Int {
+        val reported = if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+            runCatching { format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) }.getOrDefault(0)
+        } else {
+            0
+        }
+        return reported.coerceIn(1024 * 1024, 4 * 1024 * 1024)
+    }
+
+    /**
+     * 檢查視訊 sample 是否真正包含自包含的關鍵幀（H.264 IDR NAL type 5 / HEVC IDR/CRA NAL type 19..21），
+     * 避免 LL-HLS fMP4 容器把 P 幀誤標為 SAMPLE_FLAG_SYNC 造成第一張縮圖全綠。
+     */
+    private fun isTrueVideoKeyFrame(
+        videoMime: String,
+        buffer: ByteBuffer,
+        sampleSize: Int,
+        fallbackSync: Boolean
+    ): Boolean {
+        val isAvc = videoMime.equals(MediaFormat.MIMETYPE_VIDEO_AVC, ignoreCase = true)
+        val isHevc = videoMime.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, ignoreCase = true)
+        if (!isAvc && !isHevc) return fallbackSync
+        if (sampleSize < 5) return false
+
+        fun matchesKeyNal(nalHeader: Int): Boolean {
+            return if (isAvc) {
+                (nalHeader and 0x1F) == 5
+            } else {
+                val nalType = (nalHeader ushr 1) and 0x3F
+                nalType in 19..21
+            }
+        }
+
+        val b0 = buffer.get(0).toInt() and 0xFF
+        val b1 = buffer.get(1).toInt() and 0xFF
+        val b2 = buffer.get(2).toInt() and 0xFF
+        val b3 = buffer.get(3).toInt() and 0xFF
+        val isAnnexB = (b0 == 0 && b1 == 0 && b2 == 1) || (b0 == 0 && b1 == 0 && b2 == 0 && b3 == 1)
+
+        if (isAnnexB) {
+            var i = 0
+            while (i + 3 < sampleSize) {
+                if ((buffer.get(i).toInt() and 0xFF) == 0 && (buffer.get(i + 1).toInt() and 0xFF) == 0) {
+                    val v2 = buffer.get(i + 2).toInt() and 0xFF
+                    if (v2 == 1) {
+                        val nalIdx = i + 3
+                        if (nalIdx < sampleSize && matchesKeyNal(buffer.get(nalIdx).toInt() and 0xFF)) {
+                            return true
+                        }
+                        i = nalIdx + 1
+                        continue
+                    } else if (v2 == 0 && i + 4 < sampleSize && (buffer.get(i + 3).toInt() and 0xFF) == 1) {
+                        val nalIdx = i + 4
+                        if (matchesKeyNal(buffer.get(nalIdx).toInt() and 0xFF)) {
+                            return true
+                        }
+                        i = nalIdx + 1
+                        continue
+                    }
+                }
+                i++
+            }
+            return false
+        }
+
+        // AVCC / HVCC 4-byte length-prefixed NAL 格式
+        var offset = 0
+        var parsedAny = false
+        while (offset + 5 <= sampleSize) {
+            val nalLen = ((buffer.get(offset).toInt() and 0xFF) shl 24) or
+                ((buffer.get(offset + 1).toInt() and 0xFF) shl 16) or
+                ((buffer.get(offset + 2).toInt() and 0xFF) shl 8) or
+                (buffer.get(offset + 3).toInt() and 0xFF)
+            if (nalLen <= 0 || offset + 4L + nalLen > sampleSize.toLong()) break
+            parsedAny = true
+            val nalHeader = buffer.get(offset + 4).toInt() and 0xFF
+            if (matchesKeyNal(nalHeader)) return true
+            offset += 4 + nalLen
+        }
+        return if (parsedAny) false else fallbackSync
     }
 
     private fun createPendingVideo(name: String, mimeType: String): Uri {

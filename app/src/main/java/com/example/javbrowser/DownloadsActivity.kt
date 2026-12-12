@@ -8,6 +8,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.IntentSender
+import android.content.res.ColorStateList
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -20,16 +24,24 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import com.bumptech.glide.Glide
+import com.bumptech.glide.load.DataSource
+import com.bumptech.glide.load.engine.GlideException
+import com.bumptech.glide.request.RequestListener
+import com.bumptech.glide.request.target.Target
+import com.bumptech.glide.signature.ObjectKey
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.IntentSenderRequest
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
 import androidx.recyclerview.widget.ConcatAdapter
+import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import java.text.SimpleDateFormat
@@ -40,12 +52,35 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 class DownloadsActivity : LocalizedActivity() {
 
+    companion object {
+        private const val PREFS_UI = "downloads_ui_prefs"
+        private const val KEY_IS_GALLERY_MODE = "is_gallery_mode"
+        private const val KEY_SHOW_GALLERY_CAPTIONS = "show_gallery_captions"
+        private const val VIEW_TYPE_GALLERY = 1
+        private const val VIEW_TYPE_LIST = 2
+    }
+
+    private lateinit var recyclerView: RecyclerView
     private lateinit var adapter: DownloadsAdapter
     private lateinit var storageHeaderAdapter: StorageHeaderAdapter
     private lateinit var emptyView: TextView
+    private lateinit var tvTitle: TextView
+    private lateinit var btnToggleCaptions: Button
+    private lateinit var btnSelectMode: Button
+    private lateinit var btnToggleViewMode: Button
+    private lateinit var llSelectionBar: LinearLayout
+    private lateinit var btnSelectCancel: Button
+    private lateinit var btnSelectAll: Button
+    private lateinit var btnDeleteSelected: Button
+    private var isGalleryMode: Boolean = true
+    private var showGalleryCaptions: Boolean = true
+    private var isSelectionMode: Boolean = false
+    private val selectedIds = linkedSetOf<String>()
+    private var currentRecords: List<VideoDownloadRecord> = emptyList()
     private val scanExecutor = Executors.newSingleThreadExecutor()
     private val isScanning = AtomicBoolean(false)
     private var pendingMediaDelete: Pair<VideoDownloadRecord, Uri>? = null
+    private var pendingBatchMediaDelete: List<Pair<VideoDownloadRecord, Uri>> = emptyList()
 
     private val changeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -109,6 +144,48 @@ class DownloadsActivity : LocalizedActivity() {
         }
     }
 
+    private val requestBatchMediaDelete = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val pending = pendingBatchMediaDelete
+        pendingBatchMediaDelete = emptyList()
+        if (pending.isEmpty()) return@registerForActivityResult
+        if (result.resultCode == Activity.RESULT_OK) {
+            var deletedCount = 0
+            pending.forEach { (record, uri) ->
+                val removed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    true
+                } else {
+                    tryDeleteUriSilently(uri)
+                }
+                if (removed) {
+                    DownloadRepository.remove(this, record.id)
+                    deletedCount++
+                }
+            }
+            if (isSelectionMode) exitSelectionMode()
+            refresh()
+            if (deletedCount > 0) {
+                Toast.makeText(
+                    this,
+                    LanguageManager.text(this, "已刪除 $deletedCount 個項目", "Deleted $deletedCount items"),
+                    Toast.LENGTH_SHORT
+                ).show()
+            } else {
+                showDeleteFailure(
+                    "部分檔案無法刪除，紀錄已保留。",
+                    "Some files could not be deleted; records were kept."
+                )
+            }
+        } else {
+            refresh()
+            showDeleteFailure(
+                "未取得系統刪除授權，剩餘影片與紀錄已保留。",
+                "System deletion was not approved; remaining videos and records were kept."
+            )
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (PrivacySettings(this).isScreenSecure) {
@@ -119,7 +196,21 @@ class DownloadsActivity : LocalizedActivity() {
         }
         setContentView(R.layout.activity_downloads)
 
+        val uiPrefs = getSharedPreferences(PREFS_UI, Context.MODE_PRIVATE)
+        isGalleryMode = uiPrefs.getBoolean(KEY_IS_GALLERY_MODE, true)
+        showGalleryCaptions = uiPrefs.getBoolean(KEY_SHOW_GALLERY_CAPTIONS, true)
+
         emptyView = findViewById(R.id.tv_downloads_empty)
+        tvTitle = findViewById(R.id.tv_downloads_title)
+        btnToggleCaptions = findViewById(R.id.btn_toggle_captions)
+        btnSelectMode = findViewById(R.id.btn_downloads_select)
+        btnToggleViewMode = findViewById(R.id.btn_toggle_view_mode)
+        recyclerView = findViewById(R.id.rv_downloads)
+        llSelectionBar = findViewById(R.id.ll_downloads_selection_bar)
+        btnSelectCancel = findViewById(R.id.btn_dl_select_cancel)
+        btnSelectAll = findViewById(R.id.btn_dl_select_all)
+        btnDeleteSelected = findViewById(R.id.btn_dl_delete_selected)
+
         storageHeaderAdapter = StorageHeaderAdapter(
             onChooseFolder = {
                 chooseFolder.launch(DownloadRepository.storageTreeUri(this))
@@ -136,34 +227,65 @@ class DownloadsActivity : LocalizedActivity() {
                     LanguageManager.text(this, "已恢復系統下載資料夾", "Default download folder restored"),
                     Toast.LENGTH_SHORT
                 ).show()
+            },
+            onOpenPcLibrary = {
+                startActivity(Intent(this@DownloadsActivity, PcRecordingLibraryActivity::class.java))
+            },
+            onRebuildThumbnails = {
+                rebuildAllThumbnails()
             }
         )
         adapter = DownloadsAdapter(
             onOpen = ::openDownload,
             onCancel = ::cancelDownload,
             onRetry = ::retryDownload,
-            onDelete = ::confirmDelete
-        )
-        findViewById<RecyclerView>(R.id.rv_downloads).apply {
-            layoutManager = LinearLayoutManager(this@DownloadsActivity)
-            adapter = ConcatAdapter(storageHeaderAdapter, this@DownloadsActivity.adapter)
+            onDelete = ::confirmDelete,
+            onShowItemMenu = ::showItemActionDialog,
+            onToggleSelect = ::toggleSelection
+        ).apply {
+            isGalleryMode = this@DownloadsActivity.isGalleryMode
+            showGalleryCaptions = this@DownloadsActivity.showGalleryCaptions
+            isSelectionMode = this@DownloadsActivity.isSelectionMode
+            selectedIds = this@DownloadsActivity.selectedIds
         }
+        recyclerView.adapter = ConcatAdapter(storageHeaderAdapter, adapter)
+        applyDisplayMode()
 
-        findViewById<Button>(R.id.btn_downloads_back).setOnClickListener { finish() }
+        findViewById<Button>(R.id.btn_downloads_back).setOnClickListener {
+            if (isSelectionMode) exitSelectionMode() else finish()
+        }
         findViewById<android.widget.ImageButton>(R.id.btn_download_player_settings).apply {
             contentDescription = LanguageManager.text(this@DownloadsActivity, "播放器設定", "Player settings")
             androidx.appcompat.widget.TooltipCompat.setTooltipText(this, contentDescription)
             setOnClickListener { LocalVideoPlayback.showPlayerSettings(this@DownloadsActivity) }
         }
-        findViewById<Button>(R.id.btn_pc_recording_library).apply {
-            text = LanguageManager.text(
-                this@DownloadsActivity,
-                "PC 錄影庫  ·  掃描與播放電腦錄影",
-                "PC recording library  ·  Scan and play PC recordings"
-            )
-            setOnClickListener {
-                startActivity(Intent(this@DownloadsActivity, PcRecordingLibraryActivity::class.java))
+        btnToggleCaptions.setOnClickListener {
+            showGalleryCaptions = !showGalleryCaptions
+            uiPrefs.edit().putBoolean(KEY_SHOW_GALLERY_CAPTIONS, showGalleryCaptions).apply()
+            adapter.showGalleryCaptions = showGalleryCaptions
+            adapter.notifyDataSetChanged()
+            updateModeToolbarButtons()
+        }
+        btnSelectMode.setOnClickListener {
+            if (isSelectionMode) exitSelectionMode() else enterSelectionMode()
+        }
+        btnSelectCancel.setOnClickListener { exitSelectionMode() }
+        btnSelectAll.setOnClickListener {
+            if (currentRecords.isNotEmpty() && selectedIds.size == currentRecords.size) {
+                selectedIds.clear()
+            } else {
+                selectedIds.clear()
+                currentRecords.forEach { selectedIds.add(it.id) }
             }
+            adapter.notifyDataSetChanged()
+            updateSelectionBar()
+        }
+        btnDeleteSelected.setOnClickListener { confirmDeleteSelected() }
+        btnToggleViewMode.setOnClickListener {
+            isGalleryMode = !isGalleryMode
+            uiPrefs.edit().putBoolean(KEY_IS_GALLERY_MODE, isGalleryMode).apply()
+            adapter.isGalleryMode = isGalleryMode
+            applyDisplayMode()
         }
         findViewById<Button>(R.id.btn_clear_download_records).setOnClickListener {
             requestVideoAccessAndScan(showToast = true)
@@ -174,6 +296,97 @@ class DownloadsActivity : LocalizedActivity() {
         handleIncomingVideoIntent(intent)
     }
 
+    private fun applyDisplayMode() {
+        if (isGalleryMode) {
+            val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            val spanCount = if (isLandscape) 5 else 3
+            val grid = GridLayoutManager(this, spanCount)
+            grid.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
+                override fun getSpanSize(position: Int): Int = if (position == 0) spanCount else 1
+            }
+            recyclerView.layoutManager = grid
+        } else {
+            recyclerView.layoutManager = LinearLayoutManager(this)
+        }
+        adapter.notifyDataSetChanged()
+        updateModeToolbarButtons()
+    }
+
+    private fun updateModeToolbarButtons() {
+        tvTitle.text = if (isGalleryMode) {
+            LanguageManager.text(this, "下載相簿", "Album")
+        } else {
+            LanguageManager.text(this, "下載管理", "Downloads")
+        }
+        btnToggleViewMode.text = if (isGalleryMode) "☰" else "▦"
+        btnToggleCaptions.visibility = if (isGalleryMode) View.VISIBLE else View.GONE
+        btnSelectMode.backgroundTintList = ColorStateList.valueOf(
+            Color.parseColor(if (isSelectionMode) "#E53935" else "#2A2A2A")
+        )
+        if (showGalleryCaptions) {
+            btnToggleCaptions.text = LanguageManager.text(this, "🏷 標題", "🏷 Titles")
+            btnToggleCaptions.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#00897B"))
+        } else {
+            btnToggleCaptions.text = LanguageManager.text(this, "純圖", "Clean")
+            btnToggleCaptions.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#424242"))
+        }
+    }
+
+    private fun enterSelectionMode(initialId: String? = null) {
+        isSelectionMode = true
+        selectedIds.clear()
+        if (!initialId.isNullOrBlank()) {
+            selectedIds.add(initialId)
+        }
+        adapter.isSelectionMode = true
+        llSelectionBar.visibility = View.VISIBLE
+        updateModeToolbarButtons()
+        updateSelectionBar()
+        adapter.notifyDataSetChanged()
+    }
+
+    private fun exitSelectionMode() {
+        isSelectionMode = false
+        selectedIds.clear()
+        adapter.isSelectionMode = false
+        llSelectionBar.visibility = View.GONE
+        updateModeToolbarButtons()
+        adapter.notifyDataSetChanged()
+    }
+
+    private fun toggleSelection(record: VideoDownloadRecord) {
+        if (!isSelectionMode) return
+        if (!selectedIds.add(record.id)) {
+            selectedIds.remove(record.id)
+        }
+        updateSelectionBar()
+        adapter.notifyDataSetChanged()
+    }
+
+    private fun updateSelectionBar() {
+        val total = currentRecords.size
+        btnSelectAll.text = if (total > 0 && selectedIds.size == total) {
+            LanguageManager.text(this, "取消全選", "Unselect all")
+        } else {
+            LanguageManager.text(this, "全選", "Select all")
+        }
+        btnDeleteSelected.text = LanguageManager.text(
+            this,
+            "🗑 刪除(${selectedIds.size})",
+            "🗑 Delete(${selectedIds.size})"
+        )
+        btnSelectCancel.text = LanguageManager.text(this, "取消", "Cancel")
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (isSelectionMode) {
+            exitSelectionMode()
+            return
+        }
+        super.onBackPressed()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -182,11 +395,13 @@ class DownloadsActivity : LocalizedActivity() {
 
     private fun applyEnglishCompactLayout() {
         if (!LanguageManager.isEnglish(this)) return
-        findViewById<TextView>(R.id.tv_downloads_title).textSize = 19f
+        tvTitle.textSize = 15f
         listOf(
             R.id.btn_downloads_back,
-            R.id.btn_clear_download_records,
-            R.id.btn_pc_recording_library
+            R.id.btn_toggle_captions,
+            R.id.btn_downloads_select,
+            R.id.btn_toggle_view_mode,
+            R.id.btn_clear_download_records
         ).forEach { id -> compactButton(findViewById(id), 11f) }
     }
 
@@ -226,8 +441,14 @@ class DownloadsActivity : LocalizedActivity() {
 
     private fun refresh() {
         val records = DownloadRepository.list(this)
+        currentRecords = records
+        val validIds = records.mapTo(HashSet(records.size)) { it.id }
+        selectedIds.retainAll(validIds)
         adapter.submit(records, FavoritesManager(this).getFavorites())
         emptyView.visibility = if (records.isEmpty()) View.VISIBLE else View.GONE
+        if (isSelectionMode) {
+            updateSelectionBar()
+        }
         updateStorageSummary(records)
     }
 
@@ -256,8 +477,8 @@ class DownloadsActivity : LocalizedActivity() {
                 ),
                 files = LanguageManager.text(
                     this,
-                    "App 影片 ${localFiles.size} 個 · ${formatStorageSize(filesBytes)} · 佔手機 $percentLabel",
-                    "App videos ${localFiles.size} · ${formatStorageSize(filesBytes)} · $percentLabel of phone"
+                    "${localFiles.size} 部 · ${formatStorageSize(filesBytes)} · 剩餘 ${formatStorageSize(availableBytes)}",
+                    "${localFiles.size} videos · ${formatStorageSize(filesBytes)} · Free ${formatStorageSize(availableBytes)}"
                 ),
                 phoneFree = LanguageManager.text(
                     this,
@@ -435,7 +656,139 @@ class DownloadsActivity : LocalizedActivity() {
         Toast.makeText(this, LanguageManager.text(this, "已重新加入下載", "Added to download queue again"), Toast.LENGTH_SHORT).show()
     }
 
+    private fun showItemActionDialog(record: VideoDownloadRecord) {
+        val displayName = (record.fileName ?: record.title).substringBeforeLast('.')
+        val canOpen = record.status == DownloadRepository.STATUS_COMPLETED && !record.fileUri.isNullOrBlank()
+        val canCancel = record.status == DownloadRepository.STATUS_PENDING ||
+            record.status == DownloadRepository.STATUS_DOWNLOADING
+        val canRetry = DownloadRepository.canRepairSubtitles(record) || (
+            record.sourceUrl.isNotBlank() && (
+                record.status == DownloadRepository.STATUS_FAILED ||
+                    record.status == DownloadRepository.STATUS_CANCELED ||
+                    record.status == DownloadRepository.STATUS_DOWNLOADING
+                )
+            )
+        val retryLabel = when {
+            DownloadRepository.canRepairSubtitles(record) && record.message == "下載完成（已內嵌字幕）" ->
+                LanguageManager.text(this, "🔧 修復封裝", "🔧 Repair packaging")
+            DownloadRepository.canRepairSubtitles(record) ->
+                LanguageManager.text(this, "💬 補字幕", "💬 Add subtitles")
+            record.status == DownloadRepository.STATUS_DOWNLOADING ->
+                LanguageManager.text(this, "↻ 重連下載", "↻ Reconnect")
+            else ->
+                LanguageManager.text(this, "↻ 接續下載", "↻ Resume")
+        }
+        val deleteLabel = when {
+            canCancel -> LanguageManager.text(this, "🗑 中止並刪除", "🗑 Abort & delete")
+            record.status == DownloadRepository.STATUS_COMPLETED && record.fileUri != null ->
+                LanguageManager.text(this, "🗑 刪除影片檔案", "🗑 Delete video")
+            else -> LanguageManager.text(this, "🗑 刪除紀錄", "🗑 Delete record")
+        }
+
+        val options = mutableListOf<Pair<String, () -> Unit>>()
+        if (canOpen) {
+            options.add(LanguageManager.text(this, "▶ 播放影片", "▶ Play video") to { openDownload(record) })
+            options.add(LanguageManager.text(this, "🖼 重新擷取縮圖", "🖼 Rebuild thumbnail") to { forceRebuildThumbnail(record) })
+        }
+        if (canCancel) {
+            options.add(LanguageManager.text(this, "⏹ 取消下載", "⏹ Cancel download") to { cancelDownload(record) })
+        }
+        if (canRetry) {
+            options.add(retryLabel to { retryDownload(record) })
+        }
+        options.add(LanguageManager.text(this, "☑ 批量選取刪除", "☑ Batch select") to { enterSelectionMode(record.id) })
+        options.add(deleteLabel to { confirmDelete(record) })
+        options.add(LanguageManager.text(this, "ℹ 詳細資訊", "ℹ Details") to { showItemDetailsDialog(record) })
+
+        AlertDialog.Builder(this)
+            .setTitle(displayName.ifBlank { record.title })
+            .setItems(options.map { it.first }.toTypedArray()) { _, which ->
+                options.getOrNull(which)?.second?.invoke()
+            }
+            .setNegativeButton(LanguageManager.text(this, "關閉", "Close"), null)
+            .show()
+    }
+
+    private fun showItemDetailsDialog(record: VideoDownloadRecord) {
+        val displayedSize = record.fileSizeBytes.takeIf { it > 0L }
+            ?: record.fileUri?.let { uri ->
+                runCatching { LocalVideoRepository.querySize(this, Uri.parse(uri)) }.getOrDefault(0L)
+            }
+            ?: 0L
+        val time = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(record.createdAt))
+        val sizeStr = if (displayedSize > 0L) formatStorageSize(displayedSize) else "未知"
+        val message = buildString {
+            appendLine("檔名：${record.fileName ?: record.title}")
+            appendLine("大小：$sizeStr")
+            appendLine("時間：$time")
+            appendLine("位置：${LanguageManager.storageLocation(this@DownloadsActivity, record.storageLocation)}")
+            if (record.message.isNotBlank()) {
+                append("狀態：${LanguageManager.downloadMessage(this@DownloadsActivity, record.message)}")
+            }
+        }.trim()
+        AlertDialog.Builder(this)
+            .setTitle(LanguageManager.text(this, "影片詳情", "Video Details"))
+            .setMessage(message)
+            .setPositiveButton(LanguageManager.text(this, "確定", "OK"), null)
+            .show()
+    }
+
+    private fun rebuildAllThumbnails() {
+        LocalVideoThumbnailCache.clearAll(this)
+        Glide.get(this).clearMemory()
+        adapter.notifyDataSetChanged()
+        Toast.makeText(
+            this,
+            LanguageManager.text(this, "正在背景補救與重建影片縮圖…", "Rebuilding video thumbnails in background..."),
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun forceRebuildThumbnail(record: VideoDownloadRecord) {
+        val uri = record.fileUri?.let { runCatching { Uri.parse(it) }.getOrNull() } ?: return
+        val size = record.fileSizeBytes.takeIf { it > 0L }
+            ?: runCatching { LocalVideoRepository.querySize(this, uri) }.getOrDefault(0L)
+        Toast.makeText(
+            this,
+            LanguageManager.text(this, "正在重新擷取縮圖…", "Rebuilding thumbnail..."),
+            Toast.LENGTH_SHORT
+        ).show()
+        LocalVideoThumbnailCache.extractAsync(this, uri, size, force = true) { file ->
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (file != null) {
+                    Glide.get(this).clearMemory()
+                    adapter.notifyDataSetChanged()
+                    Toast.makeText(
+                        this,
+                        LanguageManager.text(this, "縮圖已更新", "Thumbnail updated"),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    Toast.makeText(
+                        this,
+                        LanguageManager.text(this, "無法從此影片擷取畫面", "Unable to extract video frame"),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
+
     private fun confirmDelete(record: VideoDownloadRecord) {
+        val isInProgress = record.status == DownloadRepository.STATUS_PENDING ||
+            record.status == DownloadRepository.STATUS_DOWNLOADING
+        if (isInProgress) {
+            AlertDialog.Builder(this)
+                .setTitle(LanguageManager.text(this, "中止並刪除任務", "Abort & Delete"))
+                .setMessage(LanguageManager.text(this, "將中止目前的錄影／背景封裝／下載任務，並清理相關檔案與紀錄。", "Abort the active recording/packaging/download task and remove its files and record?"))
+                .setPositiveButton(LanguageManager.text(this, "刪除", "Delete")) { _, _ ->
+                    deleteRecordsBatch(listOf(record))
+                }
+                .setNegativeButton(LanguageManager.text(this, "取消", "Cancel"), null)
+                .show()
+            return
+        }
         val deleteFile = record.status == DownloadRepository.STATUS_COMPLETED && record.fileUri != null
         AlertDialog.Builder(this)
             .setTitle(LanguageManager.text(this, if (deleteFile) "刪除影片" else "刪除紀錄", if (deleteFile) "Delete Video" else "Delete Record"))
@@ -443,6 +796,142 @@ class DownloadsActivity : LocalizedActivity() {
             .setPositiveButton(LanguageManager.text(this, "刪除", "Delete")) { _, _ -> deleteRecord(record, deleteFile) }
             .setNegativeButton(LanguageManager.text(this, "取消", "Cancel"), null)
             .show()
+    }
+
+    private fun confirmDeleteSelected() {
+        val targets = currentRecords.filter { selectedIds.contains(it.id) }
+        if (targets.isEmpty()) {
+            Toast.makeText(this, LanguageManager.text(this, "請先勾選項目", "Please select items first"), Toast.LENGTH_SHORT).show()
+            return
+        }
+        val inProgressCount = targets.count {
+            it.status == DownloadRepository.STATUS_PENDING || it.status == DownloadRepository.STATUS_DOWNLOADING
+        }
+        val msg = if (inProgressCount > 0) {
+            LanguageManager.text(
+                this,
+                "確定要刪除已選的 ${targets.size} 個項目？其中包含 $inProgressCount 個錄影／封裝／下載中任務，將一併中止並清理。",
+                "Delete ${targets.size} selected items? $inProgressCount active/packaging tasks will be aborted and removed."
+            )
+        } else {
+            LanguageManager.text(
+                this,
+                "確定要永久刪除已選取的 ${targets.size} 個項目與影片檔案？",
+                "Permanently delete ${targets.size} selected items and their video files?"
+            )
+        }
+        AlertDialog.Builder(this)
+            .setTitle(LanguageManager.text(this, "批量刪除確認", "Confirm Batch Delete"))
+            .setMessage(msg)
+            .setPositiveButton(LanguageManager.text(this, "刪除", "Delete")) { _, _ ->
+                deleteRecordsBatch(targets)
+            }
+            .setNegativeButton(LanguageManager.text(this, "取消", "Cancel"), null)
+            .show()
+    }
+
+    private fun deleteRecordsBatch(targets: List<VideoDownloadRecord>) {
+        if (targets.isEmpty()) return
+        val needConsentList = mutableListOf<Pair<VideoDownloadRecord, Uri>>()
+        var deletedNow = 0
+
+        targets.forEach { record ->
+            val isInProgress = record.status == DownloadRepository.STATUS_PENDING ||
+                record.status == DownloadRepository.STATUS_DOWNLOADING
+            if (isInProgress) {
+                val isStripchatRec = record.sourceUrl.startsWith("stream-recording:") ||
+                    record.message.contains("封裝") ||
+                    record.message.contains("直錄") ||
+                    record.message.contains("錄製")
+                if (isStripchatRec) {
+                    StripchatStreamRecordingStore.getInstance(applicationContext).cancelRecordById(record.id)
+                } else {
+                    cancelDownload(record)
+                }
+                record.fileUri?.let { uriStr ->
+                    runCatching { tryDeleteUriSilently(Uri.parse(uriStr)) }
+                }
+                DownloadRepository.remove(this, record.id)
+                deletedNow++
+                return@forEach
+            }
+
+            if (record.status == DownloadRepository.STATUS_COMPLETED && !record.fileUri.isNullOrBlank()) {
+                val uri = runCatching { Uri.parse(record.fileUri) }.getOrNull()
+                if (uri == null || tryDeleteUriSilently(uri)) {
+                    DownloadRepository.remove(this, record.id)
+                    deletedNow++
+                } else if (uri.scheme == "content" && isMediaStoreUri(uri)) {
+                    needConsentList.add(record to uri)
+                } else {
+                    DownloadRepository.remove(this, record.id)
+                    deletedNow++
+                }
+            } else {
+                record.fileUri?.let { uriStr ->
+                    runCatching { tryDeleteUriSilently(Uri.parse(uriStr)) }
+                }
+                DownloadRepository.remove(this, record.id)
+                deletedNow++
+            }
+        }
+
+        if (needConsentList.isNotEmpty()) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val intentSender = runCatching {
+                    MediaStore.createDeleteRequest(
+                        contentResolver,
+                        needConsentList.map { it.second }
+                    ).intentSender
+                }.getOrNull()
+                if (intentSender != null) {
+                    pendingBatchMediaDelete = needConsentList
+                    requestBatchMediaDelete.launch(IntentSenderRequest.Builder(intentSender).build())
+                    refresh()
+                    return
+                }
+            }
+            // Android 10 以下：若無法批量取得授權，退回第一筆授權刪除
+            refresh()
+            val first = needConsentList.first()
+            if (!launchMediaDeleteConsent(first.first, first.second)) {
+                showDeleteFailure(
+                    "部分受保護影片無法刪除，已刪除 $deletedNow 個項目。",
+                    "Some protected videos could not be deleted; removed $deletedNow items."
+                )
+            }
+            return
+        }
+
+        if (isSelectionMode) exitSelectionMode()
+        refresh()
+        Toast.makeText(
+            this,
+            LanguageManager.text(this, "已刪除 $deletedNow 個項目", "Deleted $deletedNow items"),
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun tryDeleteUriSilently(uri: Uri): Boolean {
+        return when (uri.scheme) {
+            "file" -> {
+                val file = uri.path?.let { java.io.File(it) }
+                file != null && (!file.exists() || file.delete())
+            }
+            "content" -> {
+                if (DocumentsContract.isDocumentUri(this, uri)) {
+                    val document = DocumentFile.fromSingleUri(this, uri)
+                    val exists = runCatching { document?.exists() }.getOrNull()
+                    if (exists == false || runCatching { document?.delete() == true }.getOrDefault(false)) {
+                        return true
+                    }
+                }
+                runCatching {
+                    contentResolver.delete(uri, null, null) > 0 || contentUriExists(uri) == false
+                }.getOrDefault(false)
+            }
+            else -> false
+        }
     }
 
     private fun deleteRecord(record: VideoDownloadRecord, deleteFile: Boolean) {
@@ -549,9 +1038,12 @@ class DownloadsActivity : LocalizedActivity() {
     private class StorageHeaderAdapter(
         private val onChooseFolder: () -> Unit,
         private val onImportFiles: () -> Unit,
-        private val onResetFolder: () -> Unit
+        private val onResetFolder: () -> Unit,
+        private val onOpenPcLibrary: () -> Unit,
+        private val onRebuildThumbnails: () -> Unit
     ) : RecyclerView.Adapter<StorageHeaderAdapter.ViewHolder>() {
         private var item = StorageHeaderUi("", "", "", 0)
+        private var expanded = false
 
         fun submit(value: StorageHeaderUi) {
             item = value
@@ -571,6 +1063,9 @@ class DownloadsActivity : LocalizedActivity() {
         }
 
         inner class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
+            private val summaryRow: View = view.findViewById(R.id.ll_storage_summary_row)
+            private val expandToggle: TextView = view.findViewById(R.id.tv_storage_expand_toggle)
+            private val detailsContainer: View = view.findViewById(R.id.ll_storage_details)
             private val location: TextView = view.findViewById(R.id.tv_download_storage_location)
             private val files: TextView = view.findViewById(R.id.tv_download_files_total)
             private val usage: ProgressBar = view.findViewById(R.id.progress_download_storage_usage)
@@ -578,17 +1073,37 @@ class DownloadsActivity : LocalizedActivity() {
             private val chooseFolder: Button = view.findViewById(R.id.btn_choose_download_folder)
             private val importFiles: Button = view.findViewById(R.id.btn_import_download_files)
             private val resetFolder: Button = view.findViewById(R.id.btn_reset_download_folder)
+            private val pcLibrary: Button = view.findViewById(R.id.btn_pc_recording_library)
+            private val rebuildThumbs: Button = view.findViewById(R.id.btn_rebuild_download_thumbs)
 
             init {
                 chooseFolder.text = LanguageManager.text(view.context, "資料夾", "Folder")
                 importFiles.text = LanguageManager.text(view.context, "匯入", "Import")
                 resetFolder.text = LanguageManager.text(view.context, "預設", "Default")
+                pcLibrary.text = LanguageManager.text(
+                    view.context,
+                    "PC 錄影庫  ·  掃描與播放電腦錄影",
+                    "PC recording library  ·  Scan and play PC recordings"
+                )
+                rebuildThumbs.text = LanguageManager.text(
+                    view.context,
+                    "🖼 補救／重建縮圖",
+                    "🖼 Rebuild failed thumbnails"
+                )
                 chooseFolder.isAllCaps = false
                 importFiles.isAllCaps = false
                 resetFolder.isAllCaps = false
+                pcLibrary.isAllCaps = false
+                rebuildThumbs.isAllCaps = false
                 chooseFolder.setOnClickListener { onChooseFolder() }
                 importFiles.setOnClickListener { onImportFiles() }
                 resetFolder.setOnClickListener { onResetFolder() }
+                pcLibrary.setOnClickListener { onOpenPcLibrary() }
+                rebuildThumbs.setOnClickListener { onRebuildThumbnails() }
+                summaryRow.setOnClickListener {
+                    expanded = !expanded
+                    syncExpandedUi()
+                }
             }
 
             fun bind(value: StorageHeaderUi) {
@@ -596,6 +1111,16 @@ class DownloadsActivity : LocalizedActivity() {
                 files.text = value.files
                 usage.progress = value.usageProgress
                 phoneFree.text = value.phoneFree
+                syncExpandedUi()
+            }
+
+            private fun syncExpandedUi() {
+                detailsContainer.visibility = if (expanded) View.VISIBLE else View.GONE
+                expandToggle.text = if (expanded) {
+                    LanguageManager.text(itemView.context, "收合 ▴", "Hide ▴")
+                } else {
+                    LanguageManager.text(itemView.context, "管理 ▾", "Manage ▾")
+                }
             }
         }
     }
@@ -604,10 +1129,17 @@ class DownloadsActivity : LocalizedActivity() {
         private val onOpen: (VideoDownloadRecord) -> Unit,
         private val onCancel: (VideoDownloadRecord) -> Unit,
         private val onRetry: (VideoDownloadRecord) -> Unit,
-        private val onDelete: (VideoDownloadRecord) -> Unit
-    ) : RecyclerView.Adapter<DownloadsAdapter.ViewHolder>() {
+        private val onDelete: (VideoDownloadRecord) -> Unit,
+        private val onShowItemMenu: (VideoDownloadRecord) -> Unit,
+        private val onToggleSelect: (VideoDownloadRecord) -> Unit
+    ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
         private var items: List<VideoDownloadRecord> = emptyList()
         private var favoritesByCode: Map<String, FavoriteItem> = emptyMap()
+        private var favoritesByStripchatUser: Map<String, FavoriteItem> = emptyMap()
+        var isGalleryMode: Boolean = true
+        var showGalleryCaptions: Boolean = true
+        var isSelectionMode: Boolean = false
+        var selectedIds: Set<String> = emptySet()
 
         fun submit(records: List<VideoDownloadRecord>, favorites: List<FavoriteItem>) {
             items = records
@@ -616,26 +1148,358 @@ class DownloadsActivity : LocalizedActivity() {
                     ?: LocalVideoRepository.extractJavCode(favorite.title)
                 code?.let { it to favorite }
             }.toMap()
+            favoritesByStripchatUser = favorites.mapNotNull { favorite ->
+                if (!favorite.url.contains("stripchat.com", ignoreCase = true)) return@mapNotNull null
+                val user = extractStripchatUsername(favorite.url)?.lowercase(Locale.US) ?: return@mapNotNull null
+                user to favorite
+            }.toMap()
             notifyDataSetChanged()
         }
 
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
-            return ViewHolder(
-                LayoutInflater.from(parent.context).inflate(R.layout.item_download, parent, false).also {
+        override fun getItemViewType(position: Int): Int =
+            if (isGalleryMode) VIEW_TYPE_GALLERY else VIEW_TYPE_LIST
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+            val inflater = LayoutInflater.from(parent.context)
+            return if (viewType == VIEW_TYPE_GALLERY) {
+                val view = inflater.inflate(R.layout.item_download_gallery, parent, false)
+                GalleryViewHolder(view)
+            } else {
+                val view = inflater.inflate(R.layout.item_download, parent, false).also {
                     LanguageManager.translateViewTree(parent.context, it)
                 }
-            )
+                ListViewHolder(view)
+            }
         }
 
         override fun getItemCount(): Int = items.size
 
-        override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-            holder.bind(items[position])
+        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+            val record = items[position]
+            when (holder) {
+                is GalleryViewHolder -> holder.bind(record)
+                is ListViewHolder -> holder.bind(record)
+            }
         }
 
-        inner class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
+        private fun resolveFavorite(record: VideoDownloadRecord): Pair<String?, FavoriteItem?> {
+            val code = LocalVideoRepository.normalizeCode(record.javCode)
+                ?: LocalVideoRepository.extractJavCode(record.fileName ?: record.title)
+            val byCode = code?.let(favoritesByCode::get)
+            if (byCode != null) return code to byCode
+
+            val urlCandidate = record.referer.ifBlank {
+                record.sourceUrl.removePrefix("stream-recording:")
+            }
+            val scUser = if (urlCandidate.contains("stripchat.com", ignoreCase = true)) {
+                extractStripchatUsername(urlCandidate)?.lowercase(Locale.US)
+            } else {
+                null
+            }
+            val byStripchat = scUser?.let(favoritesByStripchatUser::get)
+            return code to byStripchat
+        }
+
+        private fun extractStripchatUsername(url: String): String? = try {
+            java.net.URI(url).path.orEmpty().trim('/').substringBefore('/').takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
+        }
+
+        private fun bindCoverImage(record: VideoDownloadRecord, favorite: FavoriteItem?, cover: ImageView) {
+            val isCompleted = record.status == DownloadRepository.STATUS_COMPLETED && !record.fileUri.isNullOrBlank()
+            val isStripchat = record.sourceUrl.contains("stripchat.com", ignoreCase = true) ||
+                record.referer.contains("stripchat.com", ignoreCase = true) ||
+                (favorite?.url?.contains("stripchat.com", ignoreCase = true) == true)
+            val bindKey = "${record.id}|${record.fileUri.orEmpty()}|${favorite?.thumbnailUrl.orEmpty()}"
+            cover.setTag(R.id.iv_download_cover, bindKey)
+
+            val cachedFavoriteFile = if (!isStripchat && favorite != null) {
+                FavoriteCoverCache(cover.context).cachedFile(favorite.url)
+            } else {
+                null
+            }
+
+            if (cachedFavoriteFile != null) {
+                Glide.with(cover)
+                    .load(cachedFavoriteFile)
+                    .signature(ObjectKey(cachedFavoriteFile.lastModified()))
+                    .centerCrop()
+                    .placeholder(android.R.drawable.ic_menu_gallery)
+                    .error(R.drawable.ic_launcher_file)
+                    .into(cover)
+                return
+            }
+
+            if (!isStripchat && !favorite?.thumbnailUrl.isNullOrBlank()) {
+                val thumbUrl = favorite!!.thumbnailUrl
+                Glide.with(cover)
+                    .asBitmap()
+                    .load(thumbUrl)
+                    .centerCrop()
+                    .placeholder(android.R.drawable.ic_menu_gallery)
+                    .listener(object : RequestListener<android.graphics.Bitmap> {
+                        override fun onLoadFailed(
+                            e: GlideException?,
+                            model: Any?,
+                            target: Target<android.graphics.Bitmap>,
+                            isFirstResource: Boolean
+                        ): Boolean {
+                            if (isCompleted) {
+                                cover.post {
+                                    if (cover.getTag(R.id.iv_download_cover) == bindKey) {
+                                        loadOrExtractLocalVideoThumb(cover, record, null, bindKey)
+                                    }
+                                }
+                            }
+                            return false
+                        }
+
+                        override fun onResourceReady(
+                            resource: android.graphics.Bitmap,
+                            model: Any,
+                            target: Target<android.graphics.Bitmap>?,
+                            dataSource: DataSource,
+                            isFirstResource: Boolean
+                        ): Boolean = false
+                    })
+                    .error(R.drawable.ic_launcher_file)
+                    .into(cover)
+                return
+            }
+
+            if (isCompleted) {
+                loadOrExtractLocalVideoThumb(cover, record, favorite?.thumbnailUrl, bindKey)
+            } else if (!favorite?.thumbnailUrl.isNullOrBlank()) {
+                Glide.with(cover)
+                    .load(favorite?.thumbnailUrl)
+                    .centerCrop()
+                    .placeholder(android.R.drawable.ic_menu_gallery)
+                    .error(R.drawable.ic_launcher_file)
+                    .into(cover)
+            } else {
+                Glide.with(cover).clear(cover)
+                cover.setImageResource(R.drawable.ic_launcher_file)
+            }
+        }
+
+        private fun loadOrExtractLocalVideoThumb(
+            cover: ImageView,
+            record: VideoDownloadRecord,
+            fallbackUrl: String?,
+            bindKey: String
+        ) {
+            val context = cover.context
+            val uri = record.fileUri?.let { runCatching { Uri.parse(it) }.getOrNull() }
+            if (uri == null) {
+                Glide.with(cover).clear(cover)
+                cover.setImageResource(R.drawable.ic_launcher_file)
+                return
+            }
+            val fileSize = record.fileSizeBytes
+            val cachedThumb = LocalVideoThumbnailCache.cachedFile(context, uri, fileSize)
+            if (cachedThumb != null) {
+                Glide.with(cover)
+                    .load(cachedThumb)
+                    .signature(ObjectKey(cachedThumb.lastModified()))
+                    .centerCrop()
+                    .placeholder(android.R.drawable.ic_menu_gallery)
+                    .error(R.drawable.ic_launcher_file)
+                    .into(cover)
+                return
+            }
+
+            if (!fallbackUrl.isNullOrBlank()) {
+                Glide.with(cover)
+                    .load(fallbackUrl)
+                    .centerCrop()
+                    .placeholder(android.R.drawable.ic_menu_gallery)
+                    .error(R.drawable.ic_launcher_file)
+                    .into(cover)
+            } else {
+                Glide.with(cover).clear(cover)
+                cover.setImageResource(R.drawable.ic_launcher_file)
+            }
+
+            LocalVideoThumbnailCache.extractAsync(context, uri, fileSize) { extractedFile ->
+                if (extractedFile == null) return@extractAsync
+                cover.post {
+                    if (cover.getTag(R.id.iv_download_cover) != bindKey) return@post
+                    Glide.with(cover)
+                        .load(extractedFile)
+                        .signature(ObjectKey(extractedFile.lastModified()))
+                        .centerCrop()
+                        .placeholder(android.R.drawable.ic_menu_gallery)
+                        .error(R.drawable.ic_launcher_file)
+                        .into(cover)
+                }
+            }
+        }
+
+        private fun queryDisplayFileSize(context: Context, record: VideoDownloadRecord): Long {
+            return record.fileSizeBytes.takeIf { it > 0L }
+                ?: record.fileUri?.let { uri ->
+                    runCatching { LocalVideoRepository.querySize(context, Uri.parse(uri)) }.getOrDefault(0L)
+                }
+                ?: 0L
+        }
+
+        private fun formatFileSize(bytes: Long): String = when {
+            bytes >= 1024L * 1024L * 1024L -> String.format(Locale.US, "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
+            bytes >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+            else -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
+        }
+
+        private fun formatSpeed(bytesPerSecond: Long): String = when {
+            bytesPerSecond >= 1024L * 1024L -> String.format(Locale.US, "%.2f MB/s", bytesPerSecond / (1024.0 * 1024.0))
+            bytesPerSecond >= 1024L -> String.format(Locale.US, "%.1f KB/s", bytesPerSecond / 1024.0)
+            else -> "$bytesPerSecond B/s"
+        }
+
+        inner class GalleryViewHolder(view: View) : RecyclerView.ViewHolder(view) {
+            private val cover: ImageView = view.findViewById(R.id.iv_gallery_cover)
+            private val captionContainer: LinearLayout = view.findViewById(R.id.ll_gallery_caption)
+            private val title: TextView = view.findViewById(R.id.tv_gallery_title)
+            private val sub: TextView = view.findViewById(R.id.tv_gallery_sub)
+            private val badge: TextView = view.findViewById(R.id.tv_gallery_badge)
+            private val progress: ProgressBar = view.findViewById(R.id.progress_gallery)
+            private val selectedMask: View = view.findViewById(R.id.view_gallery_selected_mask)
+            private val checkBadge: TextView = view.findViewById(R.id.tv_gallery_check)
+
+            init {
+                captionContainer.background = GradientDrawable(
+                    GradientDrawable.Orientation.BOTTOM_TOP,
+                    intArrayOf(0xE0000000.toInt(), 0x70000000, 0x00000000)
+                )
+            }
+
+            fun bind(record: VideoDownloadRecord) {
+                val (code, favorite) = resolveFavorite(record)
+                bindCoverImage(record, favorite, cover)
+
+                val isCompleted = record.status == DownloadRepository.STATUS_COMPLETED && !record.fileUri.isNullOrBlank()
+                val rawName = (record.fileName ?: record.title).substringBeforeLast('.')
+                val isStripchat = favorite?.url?.contains("stripchat.com", ignoreCase = true) == true ||
+                    record.sourceUrl.contains("stripchat.com", ignoreCase = true)
+
+                captionContainer.visibility = if (showGalleryCaptions) View.VISIBLE else View.GONE
+                if (showGalleryCaptions) {
+                    val cleanTitle = when {
+                        isStripchat -> rawName
+                        !favorite?.title.isNullOrBlank() -> favorite!!.title
+                        !code.isNullOrBlank() -> code
+                        else -> rawName
+                    }
+                    title.text = cleanTitle
+
+                    val displayedSize = queryDisplayFileSize(itemView.context, record)
+                    val dateStr = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(record.createdAt))
+                    sub.text = when (record.status) {
+                        DownloadRepository.STATUS_DOWNLOADING ->
+                            if (record.speedBytesPerSecond > 0L) "${record.progress}% · ${formatSpeed(record.speedBytesPerSecond)}"
+                            else LanguageManager.downloadMessage(itemView.context, record.message)
+                        DownloadRepository.STATUS_COMPLETED ->
+                            if (displayedSize > 0L) "${formatFileSize(displayedSize)} · $dateStr" else dateStr
+                        else ->
+                            LanguageManager.downloadMessage(itemView.context, record.message).ifBlank { dateStr }
+                    }
+                }
+
+                when (record.status) {
+                    DownloadRepository.STATUS_COMPLETED -> {
+                        badge.visibility = View.GONE
+                        progress.visibility = View.GONE
+                    }
+                    DownloadRepository.STATUS_DOWNLOADING -> {
+                        badge.visibility = View.VISIBLE
+                        badge.text = if (record.progress >= 95 && record.message.contains("封裝")) "封裝" else "${record.progress}%"
+                        badge.background = GradientDrawable().apply {
+                            setColor(0xCC6200EA.toInt())
+                            cornerRadius = 4f * itemView.resources.displayMetrics.density
+                        }
+                        progress.visibility = View.VISIBLE
+                        progress.progress = record.progress
+                    }
+                    DownloadRepository.STATUS_PENDING -> {
+                        badge.visibility = View.VISIBLE
+                        badge.text = LanguageManager.text(itemView.context, "等待", "Wait")
+                        badge.background = GradientDrawable().apply {
+                            setColor(0xCC455A64.toInt())
+                            cornerRadius = 4f * itemView.resources.displayMetrics.density
+                        }
+                        progress.visibility = View.VISIBLE
+                        progress.progress = record.progress
+                    }
+                    DownloadRepository.STATUS_CANCELED -> {
+                        badge.visibility = View.VISIBLE
+                        badge.text = LanguageManager.text(itemView.context, "取消", "Canceled")
+                        badge.background = GradientDrawable().apply {
+                            setColor(0xCC616161.toInt())
+                            cornerRadius = 4f * itemView.resources.displayMetrics.density
+                        }
+                        progress.visibility = View.GONE
+                    }
+                    else -> {
+                        badge.visibility = View.VISIBLE
+                        badge.text = LanguageManager.text(itemView.context, "失敗", "Failed")
+                        badge.background = GradientDrawable().apply {
+                            setColor(0xCCB71C1C.toInt())
+                            cornerRadius = 4f * itemView.resources.displayMetrics.density
+                        }
+                        progress.visibility = View.GONE
+                    }
+                }
+
+                val isSelected = isSelectionMode && selectedIds.contains(record.id)
+                if (isSelectionMode) {
+                    checkBadge.visibility = View.VISIBLE
+                    if (isSelected) {
+                        checkBadge.text = "✓"
+                        checkBadge.background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(0xFFE53935.toInt())
+                            setStroke((1.5f * itemView.resources.displayMetrics.density).toInt(), Color.WHITE)
+                        }
+                        selectedMask.visibility = View.VISIBLE
+                        selectedMask.background = GradientDrawable().apply {
+                            setColor(0x44000000)
+                            setStroke((2.5f * itemView.resources.displayMetrics.density).toInt(), 0xFFE53935.toInt())
+                        }
+                    } else {
+                        checkBadge.text = ""
+                        checkBadge.background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(0x77000000)
+                            setStroke((1.5f * itemView.resources.displayMetrics.density).toInt(), Color.WHITE)
+                        }
+                        selectedMask.visibility = View.GONE
+                    }
+                } else {
+                    checkBadge.visibility = View.GONE
+                    selectedMask.visibility = View.GONE
+                }
+
+                itemView.setOnClickListener {
+                    when {
+                        isSelectionMode -> onToggleSelect(record)
+                        isCompleted -> onOpen(record)
+                        else -> onShowItemMenu(record)
+                    }
+                }
+                itemView.setOnLongClickListener {
+                    if (isSelectionMode) {
+                        onToggleSelect(record)
+                    } else {
+                        onShowItemMenu(record)
+                    }
+                    true
+                }
+            }
+        }
+
+        inner class ListViewHolder(view: View) : RecyclerView.ViewHolder(view) {
             private val title: TextView = view.findViewById(R.id.tv_download_title)
-            private val cover: android.widget.ImageView = view.findViewById(R.id.iv_download_cover)
+            private val cover: ImageView = view.findViewById(R.id.iv_download_cover)
             private val info: TextView = view.findViewById(R.id.tv_download_info)
             private val status: TextView = view.findViewById(R.id.tv_download_status)
             private val progress: ProgressBar = view.findViewById(R.id.progress_download)
@@ -669,32 +1533,10 @@ class DownloadsActivity : LocalizedActivity() {
             }
 
             fun bind(record: VideoDownloadRecord) {
-                val code = LocalVideoRepository.normalizeCode(record.javCode)
-                    ?: LocalVideoRepository.extractJavCode(record.fileName ?: record.title)
-                val favorite = code?.let(favoritesByCode::get)
+                val (code, favorite) = resolveFavorite(record)
                 title.text = favorite?.title ?: record.fileName ?: record.title
-                if (!favorite?.thumbnailUrl.isNullOrBlank()) {
-                    com.bumptech.glide.Glide.with(cover)
-                        .load(favorite?.thumbnailUrl)
-                        .centerCrop()
-                        .placeholder(android.R.drawable.ic_menu_gallery)
-                        .error(android.R.drawable.ic_menu_gallery)
-                        .into(cover)
-                } else if (
-                    record.status == DownloadRepository.STATUS_COMPLETED &&
-                    !record.fileUri.isNullOrBlank()
-                ) {
-                    com.bumptech.glide.Glide.with(cover)
-                        .load(Uri.parse(record.fileUri))
-                        .frame(1_000_000L)
-                        .centerCrop()
-                        .placeholder(android.R.drawable.ic_menu_gallery)
-                        .error(R.drawable.ic_launcher_file)
-                        .into(cover)
-                } else {
-                    com.bumptech.glide.Glide.with(cover).clear(cover)
-                    cover.setImageResource(R.drawable.ic_launcher_file)
-                }
+                bindCoverImage(record, favorite, cover)
+
                 val details = buildList {
                     code?.let { add(it) }
                     favorite?.actors?.takeIf { it.isNotEmpty() }?.let {
@@ -735,13 +1577,7 @@ class DownloadsActivity : LocalizedActivity() {
                     record.status == DownloadRepository.STATUS_PENDING ||
                     record.status == DownloadRepository.STATUS_DOWNLOADING
                 ) View.VISIBLE else View.GONE
-                val displayedFileSize = record.fileSizeBytes.takeIf { it > 0L }
-                    ?: record.fileUri?.let { uri ->
-                        runCatching {
-                            LocalVideoRepository.querySize(itemView.context, Uri.parse(uri))
-                        }.getOrDefault(0L)
-                    }
-                    ?: 0L
+                val displayedFileSize = queryDisplayFileSize(itemView.context, record)
                 fileInfo.text = buildString {
                     if (displayedFileSize > 0L) append("${formatFileSize(displayedFileSize)} · ")
                     append(record.fileName ?: LanguageManager.text(itemView.context, "尚未建立檔案", "File not created yet"))
@@ -775,38 +1611,25 @@ class DownloadsActivity : LocalizedActivity() {
                     LanguageManager.text(itemView.context, "接續", "Resume")
                 }
                 delete.visibility = if (cancel.visibility == View.GONE) View.VISIBLE else View.GONE
-                open.setOnClickListener { onOpen(record) }
-                cancel.setOnClickListener { onCancel(record) }
-                retry.setOnClickListener { onRetry(record) }
-                delete.setOnClickListener { onDelete(record) }
-            }
-
-            private fun formatSpeed(bytesPerSecond: Long): String = when {
-                bytesPerSecond >= 1024L * 1024L -> String.format(
-                    Locale.US,
-                    "%.2f MB/s",
-                    bytesPerSecond / (1024.0 * 1024.0)
+                val isSelected = isSelectionMode && selectedIds.contains(record.id)
+                (itemView as? androidx.cardview.widget.CardView)?.setCardBackgroundColor(
+                    if (isSelected) Color.parseColor("#3A1F24") else Color.parseColor("#1E1E1E")
                 )
-                bytesPerSecond >= 1024L -> String.format(
-                    Locale.US,
-                    "%.1f KB/s",
-                    bytesPerSecond / 1024.0
-                )
-                else -> "$bytesPerSecond B/s"
-            }
-
-            private fun formatFileSize(bytes: Long): String = when {
-                bytes >= 1024L * 1024L * 1024L -> String.format(
-                    Locale.US,
-                    "%.2f GB",
-                    bytes / (1024.0 * 1024.0 * 1024.0)
-                )
-                bytes >= 1024L * 1024L -> String.format(
-                    Locale.US,
-                    "%.1f MB",
-                    bytes / (1024.0 * 1024.0)
-                )
-                else -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
+                itemView.setOnClickListener {
+                    if (isSelectionMode) onToggleSelect(record)
+                }
+                open.setOnClickListener {
+                    if (isSelectionMode) onToggleSelect(record) else onOpen(record)
+                }
+                cancel.setOnClickListener {
+                    if (isSelectionMode) onToggleSelect(record) else onCancel(record)
+                }
+                retry.setOnClickListener {
+                    if (isSelectionMode) onToggleSelect(record) else onRetry(record)
+                }
+                delete.setOnClickListener {
+                    if (isSelectionMode) onToggleSelect(record) else onDelete(record)
+                }
             }
         }
     }

@@ -8,7 +8,16 @@
 
 JAV Browser combines a site-aware WebView browser with stream detection, an internal fullscreen player, external-player handoff, direct MP4/HLS downloads, a searchable bookmark library, local-video management, and cloud-updatable ad-filter rules.
 
-## Version 1.2.2
+## Version 1.2.3
+
+- **Stripchat multi-view:** monitor up to four bookmarked rooms, enlarge or replace individual tiles, choose one audio source, and start individual or batch stream recording. Prefer 720p or higher when available, with a highest-quality fallback.
+- **Recording improvements:** asynchronous finalization, stream keyframe checks, public-broadcast waiting/resume handling, and a black-screen privacy overlay with PIN access.
+- **Live notifications:** optionally check bookmarked Stripchat rooms in the background, with an eight-hour per-room notification cooldown. Android notification permission and background scheduling affect delivery.
+- **Download gallery:** portrait three-column and landscape five-column cover grids, optional titles, list view, batch deletion, and local thumbnail recovery/rebuilding.
+
+See the [Changelog](CHANGELOG.md) for validation details and limitations. Live website behavior and device-specific recording flows require ongoing verification.
+
+### Previous 1.2.2 improvements
 
 - Centralize download player preferences at the top right of Downloads.
 - Fix large-file subtitle chunk offsets and guard late JavDB/playback diagnostic dialogs. A separate subtitle-parser memory-exhaustion issue remains under investigation.

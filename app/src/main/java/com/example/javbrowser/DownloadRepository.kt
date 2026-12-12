@@ -156,8 +156,14 @@ object DownloadRepository {
             val index = if (uriIndex >= 0) {
                 uriIndex
             } else {
+                val targetDir = externalStoragePath(file.uri)?.substringBeforeLast('/', "")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: storageLocationPath(context, file.storageLocation)
                 records.indexOfFirst { record ->
-                    record.status == STATUS_MISSING && record.fileName == file.fileName
+                    record.fileName.equals(file.fileName, ignoreCase = true) &&
+                        (record.status == STATUS_MISSING || record.status == STATUS_COMPLETED) &&
+                        (targetDir == null ||
+                            recordDirectoryKey(context, record)?.equals(targetDir, ignoreCase = true) != false)
                 }
             }
             if (index >= 0) {
@@ -246,13 +252,17 @@ object DownloadRepository {
         val name = record.fileName?.takeIf { it.isNotBlank() }
             ?.lowercase(Locale.ROOT) ?: return null
         val uriText = record.fileUri?.takeIf { it.isNotBlank() } ?: return null
-        val uri = Uri.parse(uriText)
-        val directory = externalStoragePath(uri)?.substringBeforeLast('/', "")
+        val directory = recordDirectoryKey(context, record) ?: return "uri:$uriText"
+        // 同一目錄下不可能同時存在兩個同名檔案，不以 size 區分以避免封裝前後大小差數 bytes 造成重複列
+        return "file:${directory.lowercase(Locale.ROOT)}|$name"
+    }
+
+    private fun recordDirectoryKey(context: Context, record: VideoDownloadRecord): String? {
+        val uriText = record.fileUri?.takeIf { it.isNotBlank() }
+        val fromUri = uriText?.let { runCatching { externalStoragePath(Uri.parse(it)) }.getOrNull() }
+            ?.substringBeforeLast('/', "")
             ?.takeIf { it.isNotBlank() }
-            ?: storageLocationPath(context, record.storageLocation)
-            ?: return "uri:$uriText"
-        val size = record.fileSizeBytes.takeIf { it > 0L }?.toString() ?: "unknown"
-        return "file:${directory.lowercase(Locale.ROOT)}|$name|$size"
+        return fromUri ?: storageLocationPath(context, record.storageLocation)
     }
 
     private fun storageLocationPath(context: Context, location: String): String? {
@@ -263,6 +273,7 @@ object DownloadRepository {
             location.startsWith("媒體庫：") -> location.substringAfter("媒體庫：")
             location.startsWith("媒體庫:") -> location.substringAfter("媒體庫:")
             location.startsWith("系統下載/") -> "Download/${location.substringAfter("系統下載/")}"
+            location == "既有下載檔案" -> "Download/JAV Browser"
             location.startsWith("自訂：") || location.startsWith("自訂:") -> return null
             else -> return null
         }.trim('/')

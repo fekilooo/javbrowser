@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.2.3 - 2026-12-12
+
+### Stripchat monitoring and recording
+
+- Add a fullscreen multi-view workspace for up to four bookmarked rooms, with per-tile enlargement, room replacement, audio selection, and individual or batch recording.
+- Prefer playlist variants at 720p or higher through native request interception and page-side filtering; retain the highest available variant when that threshold is unavailable.
+- Add viewer-count indicators and an optional transparent chat overlay using observed page, API and WebSocket data.
+- Add stream-based recording with asynchronous binary message transport, H.264/HEVC keyframe checks, and background finalization. Retain a fallback recording path when direct stream capture is unavailable.
+- Introduce public-broadcast state evaluation, automatic segment finalization and waiting/resume handling when a room leaves or returns to public broadcast, and an idle-stream timeout.
+- Add a black-screen privacy overlay with four-digit PIN access and display-cutout handling.
+- Add optional background notifications for bookmarked rooms becoming publicly live, with an eight-hour per-room cooldown. Delivery depends on Android permissions, background scheduling, and website responses.
+
+### Download library
+
+- Default to a cover gallery with three columns in portrait and five in landscape; support optional titles and a list-view toggle, and remember display preferences.
+- Add multi-selection deletion, including cancellation of active recordings and pending finalization. Use a grouped MediaStore delete request on supported Android versions.
+- Add local thumbnail caching and recovery through alternative media access paths, multiple frame positions, and a system-thumbnail fallback. Provide single-item and library-wide rebuild actions.
+- Reduce duplicate local recording entries and collapse storage controls into a compact summary.
+
+### Source distribution and validation
+
+- Stop tracking generated Android build outputs in source control.
+- Fix a missing-video null access in the playback probe and add regression coverage for missing players and low-resolution private-show previews. Update the fallback-recorder test fixture for the new stream-first startup path.
+- Debug APK compilation succeeds. Of 205 JVM tests, 204 pass; the existing REBD filename-code normalization test remains failing. All nine Stripchat JavaScript checks pass, including playback detection, fallback-recorder failure handling and control mounting.
+- Automated room-state tests do not establish live end-to-end behavior for all websites, Android versions, private/public transitions, or concurrent recording sessions. Live device checks for this published build have not been completed.
+
 ## 1.2.2 - 2026-11-24
 
 - Fix subtitle muxing for MP4 files whose media chunk offsets exceed the unsigned 32-bit limit: promote chunk-offset tables to co64 and compensate all tracks for the enlarged movie header. Convert remaining mux assertion failures into recoverable packaging errors so the existing download path retains the source video.

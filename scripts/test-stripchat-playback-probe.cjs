@@ -6,7 +6,7 @@ const source = readFileSync('app/src/main/assets/stripchat-playback-probe.js', '
 
 function fixture() {
     let now = 10000;
-    const video = {paused: false, ended: false, readyState: 4, videoWidth: 1280,
+    const video = {paused: false, ended: false, readyState: 4, videoWidth: 1280, videoHeight: 720,
         duration: Infinity, currentSrc: 'blob:fixture-live', currentTime: 10,
         matches: () => false, closest: () => null,
         getBoundingClientRect: () => ({width: 640, height: 480})};
@@ -51,4 +51,16 @@ test('ignores stale overlay players belonging to a different model', () => {
         ? {getAttribute: () => 'https://stripchat.com/PreviousModel'} : null;
     f.probe.sample(f.context.location.href); f.advance();
     assert.equal(f.probe.sample(f.context.location.href), false);
+});
+
+test('handles missing video and rejects progressing private-show previews', () => {
+    const missing = fixture();
+    missing.context.document.querySelectorAll = () => [];
+    assert.equal(missing.probe.sample(missing.context.location.href), false);
+    const preview = fixture();
+    preview.video.videoWidth = 284;
+    preview.video.videoHeight = 160;
+    preview.probe.sample(preview.context.location.href);
+    preview.advance();
+    assert.equal(preview.probe.sample(preview.context.location.href), false);
 });

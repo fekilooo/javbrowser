@@ -27,9 +27,10 @@
     function sample(expectedUrl) {
         var key = modelKey(expectedUrl);
         var video = key && key === modelKey(location.href) ? selectVideo() : null;
-        // A moving finite-duration preview is not evidence of a public live broadcast.
+        // A moving finite-duration preview or 160p private-show preview is not evidence of a public live broadcast.
+        var shortSide = video ? Math.min(video.videoWidth || 0, video.videoHeight || 0) : 0;
         if (!video || video.paused || video.ended || video.readyState < 2 ||
-            video.videoWidth <= 0 || video.duration !== Infinity || !video.currentSrc) {
+            shortSide <= 200 || video.duration !== Infinity || !video.currentSrc) {
             previous = null;
             return false;
         }

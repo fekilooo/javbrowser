@@ -138,7 +138,7 @@ class MainActivity : LocalizedActivity() {
     private val REQUEST_CODE_LOCK = 1002
     private val REQUEST_CODE_STRIPCHAT_RECORDING = 1003
     private var screenSecureClearedForRecording = false
-    private val stripchatStreamRecordingStore by lazy { StripchatStreamRecordingStore(applicationContext) }
+    private val stripchatStreamRecordingStore by lazy { StripchatStreamRecordingStore.getInstance(applicationContext) }
     private var stripchatPrivacyDialog: android.app.Dialog? = null
     private val stripchatPrivacyHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var stripchatPrivacyHidePinRunnable: Runnable? = null
@@ -160,6 +160,8 @@ class MainActivity : LocalizedActivity() {
     @Volatile private var stripchatWatchSessionStarting = false
     @Volatile private var stripchatWatchLiveState: Boolean? = null
     @Volatile private var stripchatWatchStatusChecked = false
+    @Volatile private var stripchatCurrentViewerCount: Int? = null
+    @Volatile private var stripchatLastStopReason: String = ""
     private val stripchatPlaybackProbeJs by lazy {
         assets.open("stripchat-playback-probe.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
     }
@@ -307,6 +309,7 @@ class MainActivity : LocalizedActivity() {
         }
 
         privacySettings = PrivacySettings(this)
+        StripchatLiveNotificationWorker.syncSchedule(applicationContext)
         // biometricHelper = BiometricHelper(this) // Moved to LockActivity
         
         webView = findViewById(R.id.webView)
@@ -1166,6 +1169,57 @@ class MainActivity : LocalizedActivity() {
             fun isStripchatRecording(): Boolean = StripchatRecordingService.isRecording
 
             @android.webkit.JavascriptInterface
+            fun getStripchatViewerCount(): Int = stripchatCurrentViewerCount ?: -1
+
+            @android.webkit.JavascriptInterface
+            fun reportStripchatPageRoomStatus(jsonText: String) {
+                if (jsonText.isBlank()) return
+                val parsed = runCatching { org.json.JSONObject(jsonText) }.getOrNull() ?: return
+                val viewers = extractStripchatViewerCount(parsed)
+                val evaluation = StripchatRoomBroadcastEvaluator.evaluateJson(parsed, viewers)
+                runOnUiThread {
+                    if (isDestroyed) return@runOnUiThread
+                    if (viewers != null) {
+                        stripchatCurrentViewerCount = viewers
+                        notifyStripchatViewerCount(viewers)
+                    }
+                    handleStripchatPageStatusEvaluation("webview-api", evaluation)
+                }
+            }
+
+            @android.webkit.JavascriptInterface
+            fun reportStripchatPagePrivateDetected(reason: String) {
+                val safeReason = reason.trim().ifBlank { "偵測到主播進入私密／付費秀，自動停止錄製" }
+                runOnUiThread {
+                    if (isDestroyed) return@runOnUiThread
+                    handleStripchatPageStatusEvaluation(
+                        "webview-dom",
+                        StripchatRoomBroadcastEvaluator.Evaluation(
+                            isPublicLive = false,
+                            stopReason = safeReason,
+                        ),
+                    )
+                }
+            }
+
+            @android.webkit.JavascriptInterface
+            fun reportStripchatVideoResolution(width: Int, height: Int) {
+                if (width <= 0 || height <= 0) return
+                if (!StripchatRoomBroadcastEvaluator.isLowResolutionPrivatePreview(width, height)) return
+                val shortSide = minOf(width, height)
+                runOnUiThread {
+                    if (isDestroyed) return@runOnUiThread
+                    handleStripchatPageStatusEvaluation(
+                        "video-res-${width}x${height}",
+                        StripchatRoomBroadcastEvaluator.Evaluation(
+                            isPublicLive = false,
+                            stopReason = "畫面已降為 ${shortSide}p（私人／付費秀），自動停止錄製",
+                        ),
+                    )
+                }
+            }
+
+            @android.webkit.JavascriptInterface
             fun beginStripchatStreamRecording(
                 mimeType: String,
                 sourceUrl: String,
@@ -1187,12 +1241,59 @@ class MainActivity : LocalizedActivity() {
             }
 
             @android.webkit.JavascriptInterface
+            fun beginStripchatMseRecording(
+                sourceUrl: String,
+                width: Int,
+                height: Int
+            ): Int {
+                val sessionId = stripchatStreamRecordingStore.beginMsePassthrough(sourceUrl, width, height)
+                if (sessionId > 0) runOnUiThread {
+                    stripchatWatchSessionRecording = true
+                    stripchatWatchSessionStarting = false
+                    stripchatWatchStartRequestedAt = 0L
+                    startStripchatRecordingStatusMonitor(
+                        stripchatWatchSessionUrl.takeIf { stripchatWatchSessionActive && it.isNotBlank() }
+                            ?: sourceUrl,
+                    )
+                    notifyStripchatWatchState()
+                }
+                return sessionId
+            }
+
+            @android.webkit.JavascriptInterface
+            fun abortStripchatMseForFallback() {
+                stripchatStreamRecordingStore.abortSilently()
+            }
+
+            @android.webkit.JavascriptInterface
+            fun getStripchatStreamRecordingSessionId(): Int =
+                stripchatStreamRecordingStore.currentSessionId()
+
+            @android.webkit.JavascriptInterface
+            fun hasStripchatMseMedia(): Boolean =
+                stripchatStreamRecordingStore.hasReceivedMseMedia()
+
+            @android.webkit.JavascriptInterface
+            fun supportsStripchatBinaryBridge(): Boolean =
+                androidx.webkit.WebViewFeature.isFeatureSupported(
+                    androidx.webkit.WebViewFeature.WEB_MESSAGE_LISTENER
+                ) && androidx.webkit.WebViewFeature.isFeatureSupported(
+                    androidx.webkit.WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER
+                )
+
+            @android.webkit.JavascriptInterface
             fun appendStripchatStreamRecordingChunk(base64: String): Boolean =
                 stripchatStreamRecordingStore.appendBase64(base64)
 
             @android.webkit.JavascriptInterface
             fun finishStripchatStreamRecording(success: Boolean, detail: String) {
-                val result = stripchatStreamRecordingStore.finish(success, detail)
+                val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+                val appContext = applicationContext
+                val accepted = stripchatStreamRecordingStore.finishAsync(success, detail) { result ->
+                    mainHandler.post {
+                        Toast.makeText(appContext, result.message, Toast.LENGTH_LONG).show()
+                    }
+                }
                 runOnUiThread {
                     stripchatWatchSessionRecording = false
                     stripchatWatchSessionStarting = false
@@ -1208,7 +1309,13 @@ class MainActivity : LocalizedActivity() {
                     )
                     notifyStripchatWatchState()
                     if (detail.contains("下播")) handleStripchatAutoStopPrivacyState()
-                    Toast.makeText(this@MainActivity, result.message, Toast.LENGTH_LONG).show()
+                    if (accepted && success) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "已停止錄影，正在背景封裝影片…",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 }
             }
 
@@ -1501,6 +1608,7 @@ class MainActivity : LocalizedActivity() {
         if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
             val stPatchScript = """
 (function(){
+  if(/(^|\.)stripchat\.com$/i.test(location.hostname || '')) return;
   if(window._javhd_patched) return;
   window._javhd_patched = true;
   try { Android.onPatchLoaded(location.href); } catch(e) {}
@@ -1659,8 +1767,264 @@ class MainActivity : LocalizedActivity() {
                 setOf("*")   // 覆蓋所有 frame，包含 blob: iframe
             )
             android.util.Log.d("JAVHD_DEBUG", "addDocumentStartJavaScript registered")
+
+            // Stripchat 專用 Document-Start MSE 無損串流攔截 Hook：
+            // 讓官方 Doppio 播放器自行解開 MOUFLON v2 並餵給 MediaSource，
+            // 錄影時直接以非同步 ArrayBuffer 透過 WebMessageListener 傳給原生端無損寫檔，
+            // 徹底免去 Canvas 重繪、MediaRecorder 重編碼與同步 Base64 阻塞。
+            val stripchatMseHookScript = """
+(function() {
+  try {
+    if (!/(^|\.)stripchat\.com$/i.test(location.hostname || '')) return;
+    if (window.__javStripchatMse) return;
+
+    var TRACK_MUXED = 0;
+    var TRACK_VIDEO = 1;
+    var TRACK_AUDIO = 2;
+    var FLAG_INIT = 1;
+    var FLAG_MEDIA = 2;
+
+    var nextSlotId = 1;
+    var slotMeta = new WeakMap();
+    var recentSlots = [];
+    var recording = false;
+    var currentSessionId = 0;
+    var sentInitSlots = {};
+    var sentMediaCount = 0;
+    var lastAppendAt = 0;
+
+    function classifyTrack(mimeType) {
+      var m = String(mimeType || '').toLowerCase();
+      var hasVideoCodec = /(avc1|hev1|hvc1|vp8|vp9|av01)/.test(m);
+      var hasAudioCodec = /(mp4a|opus|vorbis|ac-3|ec-3)/.test(m);
+      if (hasVideoCodec && hasAudioCodec) return TRACK_MUXED;
+      if (m.indexOf('audio/') === 0) return TRACK_AUDIO;
+      if (m.indexOf('video/') === 0) {
+        if (m.indexOf('mp2t') !== -1) return TRACK_MUXED;
+        return TRACK_VIDEO;
+      }
+      return TRACK_MUXED;
+    }
+
+    function toUint8View(data) {
+      if (!data) return null;
+      if (data instanceof ArrayBuffer) return new Uint8Array(data);
+      if (ArrayBuffer.isView(data)) {
+        return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+      }
+      return null;
+    }
+
+    function inspectMp4Boxes(bytes) {
+      var flags = 0;
+      var firstMoofOffset = -1;
+      var offset = 0;
+      var len = bytes.byteLength;
+      var steps = 0;
+      while (offset + 8 <= len && steps < 64) {
+        steps++;
+        var size = ((bytes[offset] << 24) | (bytes[offset + 1] << 16) | (bytes[offset + 2] << 8) | bytes[offset + 3]) >>> 0;
+        var type = String.fromCharCode(bytes[offset + 4], bytes[offset + 5], bytes[offset + 6], bytes[offset + 7]);
+        if (type === 'ftyp' || type === 'moov') {
+          flags |= FLAG_INIT;
+        } else if (type === 'moof' || type === 'mdat') {
+          flags |= FLAG_MEDIA;
+          if (type === 'moof' && firstMoofOffset < 0) firstMoofOffset = offset;
+        }
+        if (size === 0) break;
+        if (size === 1) {
+          if (offset + 16 > len) break;
+          var hi = ((bytes[offset + 8] << 24) | (bytes[offset + 9] << 16) | (bytes[offset + 10] << 8) | bytes[offset + 11]) >>> 0;
+          var lo = ((bytes[offset + 12] << 24) | (bytes[offset + 13] << 16) | (bytes[offset + 14] << 8) | bytes[offset + 15]) >>> 0;
+          size = hi * 4294967296 + lo;
+        }
+        if (size < 8) break;
+        offset += size;
+      }
+      return { flags: flags, firstMoofOffset: firstMoofOffset };
+    }
+
+    function postPacket(trackKind, flags, slotId, sessionId, bytes) {
+      var bridge = window.JavStripchatMseBridge;
+      if (!bridge || typeof bridge.postMessage !== 'function' || !bytes || bytes.byteLength === 0) return false;
+      var packet = new Uint8Array(8 + bytes.byteLength);
+      packet[0] = trackKind & 0xFF;
+      packet[1] = flags & 0xFF;
+      packet[2] = (slotId >>> 8) & 0xFF;
+      packet[3] = slotId & 0xFF;
+      packet[4] = (sessionId >>> 24) & 0xFF;
+      packet[5] = (sessionId >>> 16) & 0xFF;
+      packet[6] = (sessionId >>> 8) & 0xFF;
+      packet[7] = sessionId & 0xFF;
+      packet.set(bytes, 8);
+      // 放到下一微任務/宏任務送出 IPC，絕不阻擋 appendBuffer 同步餵給解碼器
+      var buf = packet.buffer;
+      setTimeout(function() {
+        try { bridge.postMessage(buf); } catch (e) {}
+      }, 0);
+      return true;
+    }
+
+    function registerSlot(sb, mimeType) {
+      if (!sb) return null;
+      var existing = slotMeta.get(sb);
+      if (existing) return existing;
+      var info = {
+        slotId: nextSlotId++,
+        mimeType: String(mimeType || ''),
+        trackKind: classifyTrack(mimeType),
+        lastInit: null,
+        lastSeenAt: Date.now()
+      };
+      slotMeta.set(sb, info);
+      recentSlots.push(info);
+      if (recentSlots.length > 16) recentSlots.shift();
+      return info;
+    }
+
+    function hookMediaSourceCtor(ctor) {
+      if (!ctor || !ctor.prototype || ctor.prototype.__javMseHooked) return;
+      ctor.prototype.__javMseHooked = true;
+      var origAdd = ctor.prototype.addSourceBuffer;
+      if (typeof origAdd === 'function') {
+        ctor.prototype.addSourceBuffer = function(mimeType) {
+          var sb = origAdd.apply(this, arguments);
+          try { registerSlot(sb, mimeType); } catch (e) {}
+          return sb;
+        };
+      }
+    }
+
+    hookMediaSourceCtor(window.MediaSource);
+    hookMediaSourceCtor(window.ManagedMediaSource);
+
+    if (window.SourceBuffer && window.SourceBuffer.prototype && !window.SourceBuffer.prototype.__javSbHooked) {
+      window.SourceBuffer.prototype.__javSbHooked = true;
+      var origAppend = window.SourceBuffer.prototype.appendBuffer;
+      window.SourceBuffer.prototype.appendBuffer = function(data) {
+        try {
+          var bytes = toUint8View(data);
+          if (bytes && bytes.byteLength >= 8) {
+            var info = slotMeta.get(this) || registerSlot(this, '');
+            info.lastSeenAt = Date.now();
+            lastAppendAt = info.lastSeenAt;
+            var inspected = inspectMp4Boxes(bytes);
+            if (inspected.flags & FLAG_INIT) {
+              var initSlice = (inspected.firstMoofOffset > 0)
+                ? bytes.subarray(0, inspected.firstMoofOffset)
+                : bytes;
+              info.lastInit = new Uint8Array(initSlice);
+            }
+            if (recording && currentSessionId > 0 && inspected.flags !== 0) {
+              if (!sentInitSlots[info.slotId]) {
+                if (inspected.flags & FLAG_INIT) {
+                  if (postPacket(info.trackKind, inspected.flags, info.slotId, currentSessionId, bytes)) {
+                    sentInitSlots[info.slotId] = true;
+                    if (inspected.flags & FLAG_MEDIA) sentMediaCount++;
+                  }
+                } else if (info.lastInit && info.lastInit.byteLength > 0) {
+                  if (postPacket(info.trackKind, FLAG_INIT, info.slotId, currentSessionId, info.lastInit)) {
+                    sentInitSlots[info.slotId] = true;
+                  }
+                  if (postPacket(info.trackKind, inspected.flags, info.slotId, currentSessionId, bytes)) {
+                    if (inspected.flags & FLAG_MEDIA) sentMediaCount++;
+                  }
+                }
+              } else if (inspected.flags & FLAG_MEDIA) {
+                var mediaBytes = ((inspected.flags & FLAG_INIT) && inspected.firstMoofOffset > 0)
+                  ? bytes.subarray(inspected.firstMoofOffset)
+                  : bytes;
+                if (postPacket(info.trackKind, FLAG_MEDIA, info.slotId, currentSessionId, mediaBytes)) {
+                  sentMediaCount++;
+                }
+              }
+            }
+          }
+        } catch (e) {}
+        return origAppend.apply(this, arguments);
+      };
+    }
+
+    window.__javStripchatMse = {
+      isReady: function() {
+        if (!window.JavStripchatMseBridge || typeof window.JavStripchatMseBridge.postMessage !== 'function') {
+          return false;
+        }
+        var now = Date.now();
+        for (var i = recentSlots.length - 1; i >= 0; i--) {
+          if (recentSlots[i].lastInit && (now - recentSlots[i].lastSeenAt) < 30000) return true;
+        }
+        return (now - lastAppendAt) < 15000;
+      },
+      start: function(sessionId) {
+        if (!sessionId || !window.JavStripchatMseBridge) return false;
+        currentSessionId = sessionId | 0;
+        sentInitSlots = {};
+        sentMediaCount = 0;
+        recording = true;
+        var now = Date.now();
+        var latestByKind = {};
+        for (var i = 0; i < recentSlots.length; i++) {
+          var s = recentSlots[i];
+          if (!s.lastInit || (now - s.lastSeenAt) > 30000) continue;
+          var prev = latestByKind[s.trackKind];
+          if (!prev || s.lastSeenAt >= prev.lastSeenAt) {
+            latestByKind[s.trackKind] = s;
+          }
+        }
+        var kinds = Object.keys(latestByKind);
+        for (var k = 0; k < kinds.length; k++) {
+          var slot = latestByKind[kinds[k]];
+          if (postPacket(slot.trackKind, FLAG_INIT, slot.slotId, currentSessionId, slot.lastInit)) {
+            sentInitSlots[slot.slotId] = true;
+          }
+        }
+        return true;
+      },
+      stop: function() {
+        recording = false;
+        currentSessionId = 0;
+        sentInitSlots = {};
+      },
+      hasSentMedia: function() {
+        return sentMediaCount > 0;
+      },
+      postRawDirectChunk: function(sessionId, buffer) {
+        var bytes = toUint8View(buffer);
+        if (!bytes) return false;
+        return postPacket(3, FLAG_MEDIA, 0, sessionId | 0, bytes);
+      }
+    };
+  } catch (e) {}
+})();
+""".trimIndent()
+            androidx.webkit.WebViewCompat.addDocumentStartJavaScript(
+                webView, stripchatMseHookScript,
+                setOf("https://*.stripchat.com", "https://stripchat.com")
+            )
+            android.util.Log.d("STRIPCHAT_HLS", "Stripchat MSE document-start hook registered")
         } else {
             android.util.Log.w("JAVHD_DEBUG", "DOCUMENT_START_SCRIPT not supported on this WebView version")
+        }
+
+        if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.WEB_MESSAGE_LISTENER) &&
+            androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER)
+        ) {
+            androidx.webkit.WebViewCompat.addWebMessageListener(
+                webView,
+                "JavStripchatMseBridge",
+                setOf("https://*.stripchat.com", "https://stripchat.com"),
+            ) { _, message, _, _, _ ->
+                if (message.type == androidx.webkit.WebMessageCompat.TYPE_ARRAY_BUFFER) {
+                    val data = message.arrayBuffer
+                    if (data.isNotEmpty()) {
+                        stripchatStreamRecordingStore.enqueueBinaryPacket(data)
+                    }
+                }
+            }
+            android.util.Log.d("STRIPCHAT_HLS", "JavStripchatMseBridge WebMessageListener registered")
+        } else {
+            android.util.Log.w("STRIPCHAT_HLS", "WEB_MESSAGE_ARRAY_BUFFER not supported on this WebView")
         }
 
         webView.webViewClient = object : WebViewClient() {
@@ -3014,6 +3378,12 @@ class MainActivity : LocalizedActivity() {
                         }
                     }
 
+                    function shouldInspectApiUrl(u) {
+                        if (!u || typeof u !== 'string') return false;
+                        return /\/api\/front\/(?:v\d+\/)?models\//i.test(u) &&
+                            !/\.(?:mp4|m4s|ts|m3u8|webm|jpg|jpeg|png|webp|js|css)(?:$|[?#])/i.test(u);
+                    }
+
                     var originalFetch = window.fetch;
                     if (originalFetch) {
                         window.fetch = function() {
@@ -3022,13 +3392,19 @@ class MainActivity : LocalizedActivity() {
                             reportPlayableUrl(urlStr, 'request hls');
                             return originalFetch.apply(this, arguments).then(function(resp) {
                                 try {
-                                    reportPlayableUrl(resp && resp.url ? resp.url : '', 'response hls');
-                                    var clone = resp.clone();
-                                    clone.text().then(function(text) {
-                                        if (text && (text.indexOf('"user"') !== -1 || text.indexOf('"cam"') !== -1)) {
-                                            try { reportApiPayload(JSON.parse(text)); } catch (e) {}
-                                        }
-                                    }).catch(function(){});
+                                    var respUrl = resp && resp.url ? resp.url : urlStr;
+                                    reportPlayableUrl(respUrl, 'response hls');
+                                    var ct = '';
+                                    try { ct = (resp && resp.headers && resp.headers.get('content-type')) || ''; } catch (e) {}
+                                    if (shouldInspectApiUrl(respUrl) && ct.toLowerCase().indexOf('json') !== -1) {
+                                        var clone = resp.clone();
+                                        clone.text().then(function(text) {
+                                            if (text && (text.indexOf('"user"') !== -1 || text.indexOf('"cam"') !== -1)) {
+                                                try { reportApiPayload(JSON.parse(text)); } catch (e) {}
+                                                try { if (window.Android && Android.reportStripchatPageRoomStatus) Android.reportStripchatPageRoomStatus(text); } catch (e) {}
+                                            }
+                                        }).catch(function(){});
+                                    }
                                 } catch (e) {}
                                 return resp;
                             });
@@ -3046,10 +3422,14 @@ class MainActivity : LocalizedActivity() {
                     XMLHttpRequest.prototype.send = function() {
                         this.addEventListener('load', function() {
                             try {
-                                reportPlayableUrl(this.responseURL || this._stripchatRequestUrl || '', 'xhr response hls');
-                                if (typeof this.responseText === 'string') {
+                                var xhrUrl = this.responseURL || this._stripchatRequestUrl || '';
+                                reportPlayableUrl(xhrUrl, 'xhr response hls');
+                                if ((this.responseType === '' || this.responseType === 'text') &&
+                                    shouldInspectApiUrl(xhrUrl) &&
+                                    typeof this.responseText === 'string') {
                                     if (this.responseText.indexOf('"user"') !== -1 || this.responseText.indexOf('"cam"') !== -1) {
                                         try { reportApiPayload(JSON.parse(this.responseText)); } catch (e) {}
+                                        try { if (window.Android && Android.reportStripchatPageRoomStatus) Android.reportStripchatPageRoomStatus(this.responseText); } catch (e) {}
                                     }
                                 }
                             } catch (e) {}
@@ -3092,165 +3472,168 @@ class MainActivity : LocalizedActivity() {
             webView.evaluateJavascript(monitorJs, null)
         }
 
-        // Also parse HTML to extract URL instantly for all supported sites
-        webView.evaluateJavascript("(function() { return document.documentElement.outerHTML; })();") { html ->
-            // html is a JSON string, e.g. "\u003Chtml>..."
-            // We need to unescape it.
-            val rawHtml = unescapeJsString(html)
+        // Stripchat 為單頁動態應用且由專用監控腳本處理，跳過龐大的 outerHTML 序列化以維持主執行緒流暢
+        if (!url.contains("stripchat.com", ignoreCase = true)) {
+            // Also parse HTML to extract URL instantly for all supported sites
+            webView.evaluateJavascript("(function() { return document.documentElement.outerHTML; })();") { html ->
+                // html is a JSON string, e.g. "\u003Chtml>..."
+                // We need to unescape it.
+                val rawHtml = unescapeJsString(html)
 
-            var extractedUrl: String? = null
+                var extractedUrl: String? = null
 
-            if (url.contains("jable.tv")) {
-                currentJableVttUrl = VideoExtractor.extractJableVttUrl(rawHtml)
-                extractedUrl = VideoExtractor.extractJable(rawHtml)
-            } else if (url.contains("missav")) {
-                currentMissAvThumbnailConfig = VideoExtractor.extractMissAvThumbnailConfig(rawHtml)
-                extractedUrl = VideoExtractor.extractMissAV(rawHtml)
-                if (extractedUrl != null) {
-                    currentVideoReferer = originForUrl(url) ?: domainConfig.getMissAvBaseUrl()
-                    android.util.Log.d("MISSAV_PATH", "page=$url extracted=$extractedUrl referer=$currentVideoReferer")
-                }
-            } else if (isRouVideoUrl(url)) {
-                extractedUrl = VideoExtractor.extractRouVideo(rawHtml, url)
-                currentRouEpisodes = VideoExtractor.extractRouEpisodes(rawHtml)
-                if (extractedUrl != null) {
-                    currentVideoReferer = originForUrl(url)
-                    android.util.Log.d("ROU_PLAYER", "page=$url extracted=$extractedUrl")
-                }
-            } else if (AdditionalSiteMedia.hostMatches(url, "javday.app")) {
-                currentJavdayEpisodes = VideoExtractor.extractJavdayEpisodes(rawHtml, url)
-                extractedUrl = currentJavdayEpisodes.firstOrNull()?.url
-                if (extractedUrl != null) currentVideoReferer = originForUrl(url)
-            } else if (url.contains("avjoy.me")) {
-                extractedUrl = VideoExtractor.extractAvJoy(rawHtml)
-                if (extractedUrl != null) {
-                    currentVideoReferer = "https://avjoy.me/"
-                }
-            } else if (url.contains("pigav.ws")) {
-                extractedUrl = VideoExtractor.extractPigAV(rawHtml)
-                if (extractedUrl != null) {
-                    currentVideoReferer = originForUrl(url) ?: "https://pigav.ws/"
-                }
-            } else if (url.contains("avtoday.io", ignoreCase = true)) {
-                // The selected player supplies signed MP4 or HLS; page HTML also contains previews.
-                extractedUrl = null
-            } else if (url.contains("7mmtv", ignoreCase = true) ||
-                url.contains("7tv", ignoreCase = true)) {
-                // 7MMTV 詳情頁的 JSON-LD 會提供 Playmogo embed；頁面內其他卡片
-                // 也含有預覽 MP4，故只接受主要嵌入播放器網址。
-                val embed = Regex(
-                    """(?:embedUrl|contentUrl)\s*[:=]\s*[\"'](https?://[^\"']*(?:playmogo|dood)[^\"']*)""",
-                    RegexOption.IGNORE_CASE
-                ).find(rawHtml)?.groupValues?.getOrNull(1)
-                    ?: Regex("""https?://(?:www\.)?playmogo\.com/e/[A-Za-z0-9_-]+""", RegexOption.IGNORE_CASE)
-                        .find(rawHtml)?.value
-                if (!embed.isNullOrBlank()) {
-                    extractedUrl = embed.replace("\\/", "/").replace("&amp;", "&")
-                    currentVideoReferer = extractedUrl
-                }
-            } else if (url.contains("avple.tv", ignoreCase = true)) {
-                // Avple 的主影片是動態分配 CDN，實際 HLS 由 shouldInterceptRequest
-                // 以 cdnedge.live/file/avple-asserts/hls/ 精確攔截。
-                webView.evaluateJavascript(
-                    """
-                    (function() {
-                        if (window.__javAvpleMonitor) return;
-                        window.__javAvpleMonitor = true;
-                        function report(value) {
-                            try {
-                                var u = new URL(String(value || ''), location.href);
-                                if (/\\.cdnedge\\.live$/i.test(u.hostname) &&
-                                    /^\\/file\\/avple-asserts\\/hls\\//i.test(u.pathname) &&
-                                    /\\.m3u8(?:$|[?#])/i.test(u.href)) {
-                                    Android.onVideoFound(u.href);
-                                }
-                            } catch (e) {}
-                        }
-                        document.querySelectorAll('video, source').forEach(function(node) {
-                            report(node.currentSrc || node.src || node.getAttribute('src') || '');
-                        });
-                        var oldFetch = window.fetch;
-                        if (oldFetch) window.fetch = function(input, init) {
-                            report(typeof input === 'string' ? input : (input && input.url));
-                            return oldFetch.call(this, input, init).then(function(response) {
-                                report(response && response.url);
-                                return response;
-                            });
-                        };
-                        var oldOpen = XMLHttpRequest.prototype.open;
-                        XMLHttpRequest.prototype.open = function(method, requestUrl) {
-                            report(requestUrl);
-                            return oldOpen.apply(this, arguments);
-                        };
-                    })();
-                    """.trimIndent(), null
-                )
-            } else if (url.contains("whos.tv", ignoreCase = true)) {
-                // Whos.tv 詳情頁的主播放器以 data-preview-source/source 提供 HLS。
-                // 只取 data-main="true" 的播放器，避免抓到推薦卡片的預覽串流。
-                val mainPlayer = Regex(
-                    """data-main=["']true["'][\s\S]*?data-preview-source=["'](https?://[^"']+\.m3u8[^"']*)""",
-                    setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-                ).find(rawHtml)?.groupValues?.getOrNull(1)
-                    ?: Regex("""data-main=["']true["'][\s\S]*?<source[^>]+src=["'](https?://[^"']+\.m3u8[^"']*)""",
-                        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-                        .find(rawHtml)?.groupValues?.getOrNull(1)
-                if (!mainPlayer.isNullOrBlank()) {
-                    extractedUrl = mainPlayer.replace("\\/", "/").replace("&amp;", "&")
-                    currentVideoReferer = originForUrl(url) ?: domainConfig.getWhosBaseUrl()
-                }
-            } else if (url.contains("javhdporn.net")) {
-                // 全程監控：每秒掃描一次頁面所有 innerHTML / script 內容，
-                // 找出 streamtape embed URL，持續 60 秒直到找到為止。
-                // 同時也嘗試從 blob iframe 的 contentDocument 或 src 取得 URL。
-                webView.evaluateJavascript("""
-                    (function(){
-                        if(window._javhd_scan) return;
-                        window._javhd_scan = true;
-                        var maxTries = 60;
-                        var tries = 0;
-                        function scan() {
-                            tries++;
-                            if(tries > maxTries) return;
-
-                            // 1. 掃描整個頁面 HTML（包含 script 內容）
-                            var html = document.documentElement.innerHTML || '';
-                            var m = html.match(/(?:https?:)?\/\/streamtape\.[a-z]+\/e\/[A-Za-z0-9_-]+/);
-                            if(m){ Android.onStreamtapeEmbedFound(m[0].indexOf('http') === 0 ? m[0] : 'https:' + (m[0].indexOf('//') === 0 ? m[0] : '//' + m[0])); return; }
-
-                            // 2. 試圖讀取 blob iframe contentDocument（有時同源可讀）
-                            var frames = document.querySelectorAll('iframe');
-                            for(var i=0;i<frames.length;i++){
+                if (url.contains("jable.tv")) {
+                    currentJableVttUrl = VideoExtractor.extractJableVttUrl(rawHtml)
+                    extractedUrl = VideoExtractor.extractJable(rawHtml)
+                } else if (url.contains("missav")) {
+                    currentMissAvThumbnailConfig = VideoExtractor.extractMissAvThumbnailConfig(rawHtml)
+                    extractedUrl = VideoExtractor.extractMissAV(rawHtml)
+                    if (extractedUrl != null) {
+                        currentVideoReferer = originForUrl(url) ?: domainConfig.getMissAvBaseUrl()
+                        android.util.Log.d("MISSAV_PATH", "page=$url extracted=$extractedUrl referer=$currentVideoReferer")
+                    }
+                } else if (isRouVideoUrl(url)) {
+                    extractedUrl = VideoExtractor.extractRouVideo(rawHtml, url)
+                    currentRouEpisodes = VideoExtractor.extractRouEpisodes(rawHtml)
+                    if (extractedUrl != null) {
+                        currentVideoReferer = originForUrl(url)
+                        android.util.Log.d("ROU_PLAYER", "page=$url extracted=$extractedUrl")
+                    }
+                } else if (AdditionalSiteMedia.hostMatches(url, "javday.app")) {
+                    currentJavdayEpisodes = VideoExtractor.extractJavdayEpisodes(rawHtml, url)
+                    extractedUrl = currentJavdayEpisodes.firstOrNull()?.url
+                    if (extractedUrl != null) currentVideoReferer = originForUrl(url)
+                } else if (url.contains("avjoy.me")) {
+                    extractedUrl = VideoExtractor.extractAvJoy(rawHtml)
+                    if (extractedUrl != null) {
+                        currentVideoReferer = "https://avjoy.me/"
+                    }
+                } else if (url.contains("pigav.ws")) {
+                    extractedUrl = VideoExtractor.extractPigAV(rawHtml)
+                    if (extractedUrl != null) {
+                        currentVideoReferer = originForUrl(url) ?: "https://pigav.ws/"
+                    }
+                } else if (url.contains("avtoday.io", ignoreCase = true)) {
+                    // The selected player supplies signed MP4 or HLS; page HTML also contains previews.
+                    extractedUrl = null
+                } else if (url.contains("7mmtv", ignoreCase = true) ||
+                    url.contains("7tv", ignoreCase = true)) {
+                    // 7MMTV 詳情頁的 JSON-LD 會提供 Playmogo embed；頁面內其他卡片
+                    // 也含有預覽 MP4，故只接受主要嵌入播放器網址。
+                    val embed = Regex(
+                        """(?:embedUrl|contentUrl)\s*[:=]\s*[\"'](https?://[^\"']*(?:playmogo|dood)[^\"']*)""",
+                        RegexOption.IGNORE_CASE
+                    ).find(rawHtml)?.groupValues?.getOrNull(1)
+                        ?: Regex("""https?://(?:www\.)?playmogo\.com/e/[A-Za-z0-9_-]+""", RegexOption.IGNORE_CASE)
+                            .find(rawHtml)?.value
+                    if (!embed.isNullOrBlank()) {
+                        extractedUrl = embed.replace("\\/", "/").replace("&amp;", "&")
+                        currentVideoReferer = extractedUrl
+                    }
+                } else if (url.contains("avple.tv", ignoreCase = true)) {
+                    // Avple 的主影片是動態分配 CDN，實際 HLS 由 shouldInterceptRequest
+                    // 以 cdnedge.live/file/avple-asserts/hls/ 精確攔截。
+                    webView.evaluateJavascript(
+                        """
+                        (function() {
+                            if (window.__javAvpleMonitor) return;
+                            window.__javAvpleMonitor = true;
+                            function report(value) {
                                 try {
-                                    var doc = frames[i].contentDocument || (frames[i].contentWindow && frames[i].contentWindow.document);
-                                    if(doc){
-                                        var inner = doc.documentElement ? doc.documentElement.innerHTML : '';
-                                        var m2 = inner.match(/(?:https?:)?\/\/streamtape\.[a-z]+\/e\/[A-Za-z0-9_-]+/);
-                                        if(m2){ Android.onStreamtapeEmbedFound('https:' + (m2[0].indexOf('//') === 0 ? m2[0] : '//' + m2[0])); return; }
+                                    var u = new URL(String(value || ''), location.href);
+                                    if (/\\.cdnedge\\.live$/i.test(u.hostname) &&
+                                        /^\\/file\\/avple-asserts\\/hls\\//i.test(u.pathname) &&
+                                        /\\.m3u8(?:$|[?#])/i.test(u.href)) {
+                                        Android.onVideoFound(u.href);
                                     }
-                                } catch(e){}
-                                // 3. 嘗試讀取 iframe 的目前 src（blob 導航後可能已是 streamtape URL）
-                                try {
-                                    var fsrc = frames[i].src || '';
-                                    if(fsrc.indexOf('streamtape') !== -1){
-                                        Android.onStreamtapeEmbedFound(fsrc.indexOf('http') === 0 ? fsrc : 'https:' + fsrc);
-                                        return;
-                                    }
-                                } catch(e){}
+                                } catch (e) {}
                             }
+                            document.querySelectorAll('video, source').forEach(function(node) {
+                                report(node.currentSrc || node.src || node.getAttribute('src') || '');
+                            });
+                            var oldFetch = window.fetch;
+                            if (oldFetch) window.fetch = function(input, init) {
+                                report(typeof input === 'string' ? input : (input && input.url));
+                                return oldFetch.call(this, input, init).then(function(response) {
+                                    report(response && response.url);
+                                    return response;
+                                });
+                            };
+                            var oldOpen = XMLHttpRequest.prototype.open;
+                            XMLHttpRequest.prototype.open = function(method, requestUrl) {
+                                report(requestUrl);
+                                return oldOpen.apply(this, arguments);
+                            };
+                        })();
+                        """.trimIndent(), null
+                    )
+                } else if (url.contains("whos.tv", ignoreCase = true)) {
+                    // Whos.tv 詳情頁的主播放器以 data-preview-source/source 提供 HLS。
+                    // 只取 data-main="true" 的播放器，避免抓到推薦卡片的預覽串流。
+                    val mainPlayer = Regex(
+                        """data-main=["']true["'][\s\S]*?data-preview-source=["'](https?://[^"']+\.m3u8[^"']*)""",
+                        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+                    ).find(rawHtml)?.groupValues?.getOrNull(1)
+                        ?: Regex("""data-main=["']true["'][\s\S]*?<source[^>]+src=["'](https?://[^"']+\.m3u8[^"']*)""",
+                            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+                            .find(rawHtml)?.groupValues?.getOrNull(1)
+                    if (!mainPlayer.isNullOrBlank()) {
+                        extractedUrl = mainPlayer.replace("\\/", "/").replace("&amp;", "&")
+                        currentVideoReferer = originForUrl(url) ?: domainConfig.getWhosBaseUrl()
+                    }
+                } else if (url.contains("javhdporn.net")) {
+                    // 全程監控：每秒掃描一次頁面所有 innerHTML / script 內容，
+                    // 找出 streamtape embed URL，持續 60 秒直到找到為止。
+                    // 同時也嘗試從 blob iframe 的 contentDocument 或 src 取得 URL。
+                    webView.evaluateJavascript("""
+                        (function(){
+                            if(window._javhd_scan) return;
+                            window._javhd_scan = true;
+                            var maxTries = 60;
+                            var tries = 0;
+                            function scan() {
+                                tries++;
+                                if(tries > maxTries) return;
 
-                            setTimeout(scan, 1000);
-                        }
-                        scan();
-                    })();
-                """.trimIndent(), null)
-                return@evaluateJavascript  // 非同步，此 branch 不用 extractedUrl
-            }
+                                // 1. 掃描整個頁面 HTML（包含 script 內容）
+                                var html = document.documentElement.innerHTML || '';
+                                var m = html.match(/(?:https?:)?\/\/streamtape\.[a-z]+\/e\/[A-Za-z0-9_-]+/);
+                                if(m){ Android.onStreamtapeEmbedFound(m[0].indexOf('http') === 0 ? m[0] : 'https:' + (m[0].indexOf('//') === 0 ? m[0] : '//' + m[0])); return; }
 
-            if (extractedUrl != null) {
-                currentVideoUrl = extractedUrl
-                showPlayButtonIfAllowed()
-                // Toast.makeText(this, R.string.video_found, Toast.LENGTH_SHORT).show()
+                                // 2. 試圖讀取 blob iframe contentDocument（有時同源可讀）
+                                var frames = document.querySelectorAll('iframe');
+                                for(var i=0;i<frames.length;i++){
+                                    try {
+                                        var doc = frames[i].contentDocument || (frames[i].contentWindow && frames[i].contentWindow.document);
+                                        if(doc){
+                                            var inner = doc.documentElement ? doc.documentElement.innerHTML : '';
+                                            var m2 = inner.match(/(?:https?:)?\/\/streamtape\.[a-z]+\/e\/[A-Za-z0-9_-]+/);
+                                            if(m2){ Android.onStreamtapeEmbedFound('https:' + (m2[0].indexOf('//') === 0 ? m2[0] : '//' + m2[0])); return; }
+                                        }
+                                    } catch(e){}
+                                    // 3. 嘗試讀取 iframe 的目前 src（blob 導航後可能已是 streamtape URL）
+                                    try {
+                                        var fsrc = frames[i].src || '';
+                                        if(fsrc.indexOf('streamtape') !== -1){
+                                            Android.onStreamtapeEmbedFound(fsrc.indexOf('http') === 0 ? fsrc : 'https:' + fsrc);
+                                            return;
+                                        }
+                                    } catch(e){}
+                                }
+
+                                setTimeout(scan, 1000);
+                            }
+                            scan();
+                        })();
+                    """.trimIndent(), null)
+                    return@evaluateJavascript  // 非同步，此 branch 不用 extractedUrl
+                }
+
+                if (extractedUrl != null) {
+                    currentVideoUrl = extractedUrl
+                    showPlayButtonIfAllowed()
+                    // Toast.makeText(this, R.string.video_found, Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -4520,6 +4903,25 @@ class MainActivity : LocalizedActivity() {
                                 video.pause();
                             }
                         } catch (e) {}
+                        try {
+                            if (reusePageVideo && hiddenPageSiblings && hiddenPageSiblings.length) {
+                                for (var hi = 0; hi < hiddenPageSiblings.length; hi++) {
+                                    var item = hiddenPageSiblings[hi];
+                                    if (item.prevDisplay) item.el.style.setProperty('display', item.prevDisplay, item.prevPriority || '');
+                                    else item.el.style.removeProperty('display');
+                                }
+                                hiddenPageSiblings = [];
+                            }
+                        } catch (e) {}
+                        try {
+                            if (overlaySyncTimer) {
+                                clearInterval(overlaySyncTimer);
+                                overlaySyncTimer = 0;
+                            }
+                            if (window.__javUpdateStripchatViewerCount) {
+                                delete window.__javUpdateStripchatViewerCount;
+                            }
+                        } catch (e) {}
                         panel.remove();
                         if (reusePageVideo && window.Android && Android.setStripchatPlayerOverlayVisible) {
                             Android.setStripchatPlayerOverlayVisible(false);
@@ -4528,20 +4930,29 @@ class MainActivity : LocalizedActivity() {
 
                     var expand = document.createElement('button');
                     expand.textContent = '大視窗';
-                    expand.style.cssText = 'background:#222;color:#fff;border:1px solid #8b00ff;border-radius:6px;padding:8px 12px;font-size:14px;margin-right:6px;';
+                    expand.style.cssText = 'background:#222;color:#fff;border:1px solid #8b00ff;border-radius:6px;padding:8px 12px;font-size:14px;white-space:nowrap;flex-shrink:0;';
 
                     var record = document.createElement('button');
                     record.id = 'jav-stripchat-player-watch-button';
-                    record.style.cssText = 'background:rgba(210,25,45,.92);color:#fff;border:0;border-radius:18px;padding:8px 14px;font-size:14px;margin-right:8px;';
+                    record.style.cssText = 'background:rgba(210,25,45,.92);color:#fff;border:0;border-radius:18px;padding:7px 12px;font-size:13px;white-space:nowrap;flex-shrink:0;max-width:128px;overflow:hidden;text-overflow:ellipsis;';
                     var privacy = document.createElement('button');
                     privacy.textContent = '◼ 隱私';
-                    privacy.style.cssText = 'background:rgba(10,10,10,.94);color:#fff;border:1px solid #777;border-radius:18px;padding:8px 12px;font-size:13px;margin-right:8px;';
+                    privacy.style.cssText = 'background:rgba(10,10,10,.94);color:#fff;border:1px solid #777;border-radius:18px;padding:7px 11px;font-size:13px;white-space:nowrap;flex-shrink:0;';
                     privacy.onclick = function(e) {
                         e.preventDefault();
                         e.stopPropagation();
                         try { Android.enterStripchatPrivacyMode(); } catch (err) {}
                     };
+                    var chatOverlayVisible = true;
+                    var cachedScreenRec = false;
+                    var overlaySyncTimer = 0;
+                    var chatToggleBtn = document.createElement('button');
+                    chatToggleBtn.textContent = '💬';
+                    chatToggleBtn.title = '切換聊天顯示';
+                    chatToggleBtn.style.cssText = 'background:rgba(20,20,20,.78);color:#fff;border:1px solid rgba(255,255,255,.45);border-radius:18px;padding:7px 10px;font-size:13px;white-space:nowrap;flex-shrink:0;';
                     var directRecorder = null;
+                    var directMseActive = false;
+                    var directMseFallbackTimer = 0;
                     var directRecordingFailed = false;
                     var directStopDetail = '';
                     var directChunkChain = Promise.resolve();
@@ -4553,6 +4964,13 @@ class MainActivity : LocalizedActivity() {
                     var directStallStartedAt = 0;
                     var directCanvasStream = null;
                     var directSourceStream = null;
+
+                    function clearMseFallbackTimer() {
+                        if (directMseFallbackTimer) {
+                            clearTimeout(directMseFallbackTimer);
+                            directMseFallbackTimer = 0;
+                        }
+                    }
 
                     function stopDirectFramePump() {
                         if (directDrawFrameId) {
@@ -4572,11 +4990,13 @@ class MainActivity : LocalizedActivity() {
                     function setRecordingState(active) {
                         var watching = false;
                         try { watching = Android.isStripchatWatchSessionActive(location.href); } catch (e) {}
+                        try { cachedScreenRec = !!(Android.isStripchatRecording && Android.isStripchatRecording()); } catch (e) {}
                         try { record.textContent = Android.getStripchatWatchStateLabel(location.href); }
                         catch (e) { record.textContent = watching ? '◌ 正在確認直播狀態' : '◎ 監錄'; }
                         record.style.background = active
                             ? 'rgba(110,15,25,.94)'
                             : (watching ? 'rgba(176,108,0,.94)' : 'rgba(210,25,45,.92)');
+                        try { if (window.__javSyncStripchatOverlayVis) window.__javSyncStripchatOverlayVis(); } catch (e) {}
                         try { if (window.__javRefreshStripchatWatchUi) window.__javRefreshStripchatWatchUi(); } catch (e) {}
                     }
                     var initialRecording = false;
@@ -4604,6 +5024,13 @@ class MainActivity : LocalizedActivity() {
                     }
 
                     function stopDirectRecording(detail) {
+                        if (directMseActive) {
+                            clearMseFallbackTimer();
+                            directMseActive = false;
+                            try { if (window.__javStripchatMse) window.__javStripchatMse.stop(); } catch (e) {}
+                            try { Android.finishStripchatStreamRecording(true, detail || ''); } catch (e) {}
+                            return true;
+                        }
                         if (directRecorder && directRecorder.state !== 'inactive') {
                             directStopDetail = detail || '';
                             try { directRecorder.stop(); } catch (e) {
@@ -4618,7 +5045,51 @@ class MainActivity : LocalizedActivity() {
                         return stopDirectRecording(detail || '主播已下播，自動停止錄製');
                     };
 
-                    function startDirectRecording() {
+                    function startMsePassthroughRecording() {
+                        try {
+                            if (!window.__javStripchatMse || !window.__javStripchatMse.isReady()) return false;
+                            if (!Android.supportsStripchatBinaryBridge || !Android.supportsStripchatBinaryBridge()) return false;
+                            var w = Math.max(0, video.videoWidth || 0);
+                            var h = Math.max(0, video.videoHeight || 0);
+                            var sessionId = Android.beginStripchatMseRecording(location.href, w, h);
+                            if (!sessionId || sessionId <= 0) return false;
+                            if (!window.__javStripchatMse.start(sessionId)) {
+                                try { Android.abortStripchatMseForFallback(); } catch (e) {}
+                                return false;
+                            }
+                            directMseActive = true;
+                            directRecordingFailed = false;
+                            setRecordingState(true);
+                            clearMseFallbackTimer();
+                            directMseFallbackTimer = setTimeout(function() {
+                                directMseFallbackTimer = 0;
+                                if (!directMseActive) return;
+                                var hasMedia = false;
+                                try {
+                                    hasMedia = (window.__javStripchatMse && window.__javStripchatMse.hasSentMedia()) ||
+                                        Android.hasStripchatMseMedia();
+                                } catch (e) {}
+                                if (!hasMedia) {
+                                    // 若該房間走 WebRTC 而非 MSE，無縫退回輕量化 MediaRecorder 備援
+                                    directMseActive = false;
+                                    try { if (window.__javStripchatMse) window.__javStripchatMse.stop(); } catch (e) {}
+                                    try { Android.abortStripchatMseForFallback(); } catch (e) {}
+                                    if (!startCanvasRecorderFallback()) {
+                                        setRecordingState(false);
+                                        try { Android.onStripchatWatchAutoStartFailed(); } catch (e) {}
+                                    }
+                                }
+                            }, 4500);
+                            return true;
+                        } catch (e) {
+                            directMseActive = false;
+                            clearMseFallbackTimer();
+                            try { if (window.__javStripchatMse) window.__javStripchatMse.stop(); } catch (err) {}
+                            return false;
+                        }
+                    }
+
+                    function startCanvasRecorderFallback() {
                         var storeOpened = false;
                         var recordingStage = 'capability';
                         function reportRecordingError(stage, detail) {
@@ -4728,7 +5199,7 @@ class MainActivity : LocalizedActivity() {
                                 }
                             }
                             var options = {
-                                videoBitsPerSecond: 8000000,
+                                videoBitsPerSecond: 3500000,
                                 audioBitsPerSecond: 128000
                             };
                             if (mime) options.mimeType = mime;
@@ -4753,6 +5224,12 @@ class MainActivity : LocalizedActivity() {
                                 return false;
                             }
                             storeOpened = true;
+                            var fallbackSessionId = 0;
+                            try { fallbackSessionId = Android.getStripchatStreamRecordingSessionId(); } catch (e) {}
+                            var useBinaryBridge = fallbackSessionId > 0 &&
+                                window.__javStripchatMse &&
+                                typeof window.__javStripchatMse.postRawDirectChunk === 'function' &&
+                                window.JavStripchatMseBridge;
 
                             directRecordingFailed = false;
                             directChunkChain = Promise.resolve();
@@ -4762,7 +5239,13 @@ class MainActivity : LocalizedActivity() {
                                 directChunkChain = directChunkChain.then(function() {
                                     return blob.arrayBuffer();
                                 }).then(function(buffer) {
-                                    if (!Android.appendStripchatStreamRecordingChunk(arrayBufferToBase64(buffer))) {
+                                    if (useBinaryBridge) {
+                                        if (!window.__javStripchatMse.postRawDirectChunk(fallbackSessionId, buffer)) {
+                                            if (!directRecordingFailed) reportRecordingError('write', 'Unable to write recorded media data');
+                                            directRecordingFailed = true;
+                                            stopDirectRecording('Unable to write recorded media data');
+                                        }
+                                    } else if (!Android.appendStripchatStreamRecordingChunk(arrayBufferToBase64(buffer))) {
                                         if (!directRecordingFailed) reportRecordingError('write', 'Unable to write recorded media data');
                                         directRecordingFailed = true;
                                         stopDirectRecording('Unable to write recorded media data');
@@ -4818,6 +5301,11 @@ class MainActivity : LocalizedActivity() {
                             return false;
                         }
                     }
+
+                    function startDirectRecording() {
+                        if (startMsePassthroughRecording()) return true;
+                        return startCanvasRecorderFallback();
+                    }
                     window.__javStartStripchatDirectRecording = startDirectRecording;
 
                     record.onclick = function(e) {
@@ -4843,8 +5331,9 @@ class MainActivity : LocalizedActivity() {
                     };
 
                     var actions = document.createElement('div');
-                    actions.style.cssText = 'display:flex;align-items:center;flex-shrink:0;';
+                    actions.style.cssText = 'display:flex;align-items:center;gap:6px;flex-shrink:0;max-width:100%;';
                     if (!reusePageVideo) actions.appendChild(expand);
+                    if (reusePageVideo) actions.appendChild(chatToggleBtn);
                     if (reusePageVideo) actions.appendChild(record);
                     if (reusePageVideo) actions.appendChild(privacy);
                     actions.appendChild(close);
@@ -4867,13 +5356,418 @@ class MainActivity : LocalizedActivity() {
                         panel.style.padding = '0';
                         panel.style.border = '0';
                         panel.style.boxShadow = 'none';
-                        bar.style.cssText = 'position:absolute;top:10px;right:10px;z-index:2;display:flex;margin:0;';
-                        close.style.cssText = 'background:rgba(139,0,255,.88);color:#fff;border:0;border-radius:18px;padding:8px 14px;font-size:14px;';
+                        bar.style.cssText = 'position:absolute;top:10px;right:10px;z-index:5;display:flex;align-items:center;gap:6px;max-width:calc(100% - 115px);margin:0;';
+                        close.style.cssText = 'background:rgba(139,0,255,.88);color:#fff;border:0;border-radius:18px;padding:7px 13px;font-size:13px;white-space:nowrap;flex-shrink:0;';
                         video.style.cssText = 'display:block;width:100%;height:100%;max-height:none;background:#000;object-fit:contain;';
                     }
 
                     panel.appendChild(bar);
                     panel.appendChild(video);
+
+                    if (reusePageVideo) {
+                        // 透明浮層（左上角在線人數 + 下方純文字聊天室）：
+                        // 直錄模式（MSE Passthrough / Canvas Video Capture）只擷取 <video> 媒體流，
+                        // 不會把這些 DOM 浮層錄進影片；若處於螢幕錄影模式則自動隱藏以確保不錄進去。
+                        var viewerBadge = document.createElement('div');
+                        viewerBadge.id = 'jav-stripchat-viewer-badge';
+                        viewerBadge.style.cssText = [
+                            'position:absolute',
+                            'top:14px',
+                            'left:12px',
+                            'z-index:4',
+                            'pointer-events:none',
+                            'background:transparent',
+                            'color:rgba(255,255,255,.95)',
+                            'font:700 13px/1.2 sans-serif',
+                            'letter-spacing:.2px',
+                            'text-shadow:0 1px 3px rgba(0,0,0,.98),0 0 6px rgba(0,0,0,.9)',
+                            'user-select:none'
+                        ].join(';');
+                        viewerBadge.textContent = '👁 --';
+                        panel.appendChild(viewerBadge);
+
+                        var chatOverlay = document.createElement('div');
+                        chatOverlay.id = 'jav-stripchat-chat-overlay';
+                        chatOverlay.style.cssText = [
+                            'position:absolute',
+                            'left:10px',
+                            'right:10px',
+                            'bottom:12px',
+                            'max-height:36vh',
+                            'z-index:3',
+                            'pointer-events:none',
+                            'background:transparent',
+                            'overflow:hidden',
+                            'contain:layout style',
+                            'display:flex',
+                            'flex-direction:column',
+                            'justify-content:flex-end',
+                            'gap:3px',
+                            'padding:14px 4px 2px 4px',
+                            'box-sizing:border-box',
+                            '-webkit-mask-image:linear-gradient(to bottom,transparent 0%,rgba(0,0,0,.95) 20%,#000 100%)',
+                            'mask-image:linear-gradient(to bottom,transparent 0%,rgba(0,0,0,.95) 20%,#000 100%)'
+                        ].join(';');
+                        panel.appendChild(chatOverlay);
+
+                        chatToggleBtn.onclick = function(e) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            chatOverlayVisible = !chatOverlayVisible;
+                            chatToggleBtn.style.opacity = chatOverlayVisible ? '1' : '0.48';
+                            syncOverlayVisibility();
+                        };
+
+                        var apiViewerCount = -1;
+                        try {
+                            if (window.Android && Android.getStripchatViewerCount) {
+                                apiViewerCount = Android.getStripchatViewerCount();
+                            }
+                        } catch (e) {}
+
+                        function formatViewerNumber(n) {
+                            if (typeof n !== 'number' || !isFinite(n) || n < 0) return '--';
+                            try { return n.toLocaleString('en-US'); } catch (e) { return String(n); }
+                        }
+
+                        function parseViewerCountText(raw) {
+                            if (!raw) return -1;
+                            var text = String(raw).replace(/\s+/g, ' ').trim();
+                            if (!text || text.length > 40) return -1;
+                            if (/token|tk|goal|tip|menu|coin/i.test(text)) return -1;
+                            var m = text.match(/(\d+(?:[.,]\d+)?)\s*([kKmM])?/);
+                            if (!m) return -1;
+                            var rawNum = m[1];
+                            var suffix = (m[2] || '').toLowerCase();
+                            var value = suffix
+                                ? parseFloat(rawNum.replace(/,/g, '')) * (suffix === 'm' ? 1000000 : 1000)
+                                : parseInt(rawNum.replace(/[.,]/g, ''), 10);
+                            if (!isFinite(value) || value < 0 || value > 5000000) return -1;
+                            return Math.round(value);
+                        }
+
+                        var cachedViewerNode = null;
+                        var lastViewerScanAt = 0;
+                        function readDomViewerCount() {
+                            if (cachedViewerNode && document.contains(cachedViewerNode) && !panel.contains(cachedViewerNode)) {
+                                var cachedVal = parseViewerCountText(
+                                    cachedViewerNode.textContent || cachedViewerNode.getAttribute('aria-label') || ''
+                                );
+                                if (cachedVal >= 0) return cachedVal;
+                                cachedViewerNode = null;
+                            }
+                            var now = Date.now();
+                            if (now - lastViewerScanAt < 6000) return -1;
+                            lastViewerScanAt = now;
+                            var selectors = [
+                                '[data-testid*="viewer" i]',
+                                '[class*="viewers-count" i]',
+                                '[class*="viewer-count" i]',
+                                '[class*="viewersCount" i]',
+                                '[class*="viewers" i]',
+                                '[class*="watching" i]',
+                                '[aria-label*="viewer" i]'
+                            ];
+                            for (var si = 0; si < selectors.length; si++) {
+                                var nodes = document.querySelectorAll(selectors[si]);
+                                for (var ni = 0; ni < nodes.length; ni++) {
+                                    var node = nodes[ni];
+                                    if (panel.contains(node)) continue;
+                                    var candidate = parseViewerCountText(node.textContent || node.getAttribute('aria-label') || '');
+                                    if (candidate >= 0) {
+                                        cachedViewerNode = node;
+                                        return candidate;
+                                    }
+                                }
+                            }
+                            return -1;
+                        }
+
+                        var lastViewerText = '';
+                        function updateViewerBadge() {
+                            var domCount = readDomViewerCount();
+                            var shown = domCount >= 0 ? domCount : apiViewerCount;
+                            var nextText = shown >= 0
+                                ? ('👁 ' + formatViewerNumber(shown) + ' 在線')
+                                : '👁 --';
+                            if (nextText !== lastViewerText) {
+                                lastViewerText = nextText;
+                                viewerBadge.textContent = nextText;
+                            }
+                        }
+
+                        window.__javUpdateStripchatViewerCount = function(count) {
+                            if (typeof count === 'number' && isFinite(count) && count >= 0) {
+                                apiViewerCount = Math.round(count);
+                                updateViewerBadge();
+                            }
+                        };
+
+                        var chatContainerSelectors = [
+                            '[class*="messages-list" i]',
+                            '[class*="chat-messages" i]',
+                            '[data-testid*="messages" i]',
+                            '[data-testid*="chat-list" i]',
+                            '[role="log"]',
+                            '.messages'
+                        ];
+                        var chatItemSelector = '[class*="message-base" i], [class*="chat-message" i], [data-testid*="message" i], .message';
+                        var cachedChatContainer = null;
+                        var lastChatScanAt = 0;
+                        function findChatMessageNodes() {
+                            if (cachedChatContainer && document.contains(cachedChatContainer) && !panel.contains(cachedChatContainer)) {
+                                var cachedItems = cachedChatContainer.querySelectorAll(chatItemSelector);
+                                if (cachedItems && cachedItems.length > 0) return Array.prototype.slice.call(cachedItems);
+                                if (cachedChatContainer.children && cachedChatContainer.children.length > 0) {
+                                    return Array.prototype.slice.call(cachedChatContainer.children);
+                                }
+                            }
+                            var now = Date.now();
+                            if (now - lastChatScanAt < 4500) return null;
+                            lastChatScanAt = now;
+                            for (var ci = 0; ci < chatContainerSelectors.length; ci++) {
+                                var containers = document.querySelectorAll(chatContainerSelectors[ci]);
+                                for (var j = 0; j < containers.length; j++) {
+                                    var box = containers[j];
+                                    if (panel.contains(box)) continue;
+                                    var items = box.querySelectorAll(chatItemSelector);
+                                    if (items && items.length > 0) {
+                                        cachedChatContainer = box;
+                                        return Array.prototype.slice.call(items);
+                                    }
+                                    if (box.children && box.children.length > 0) {
+                                        cachedChatContainer = box;
+                                        return Array.prototype.slice.call(box.children);
+                                    }
+                                }
+                            }
+                            var fallback = document.querySelectorAll(chatItemSelector);
+                            var filtered = [];
+                            for (var fi = 0; fi < fallback.length; fi++) {
+                                if (!panel.contains(fallback[fi])) filtered.push(fallback[fi]);
+                            }
+                            return filtered;
+                        }
+
+                        function extractChatMessage(node) {
+                            if (!node) return null;
+                            var rawText = (node.textContent || '').replace(/\s+/g, ' ').trim();
+                            if (!rawText || rawText.length > 260) return null;
+                            var cls = String(node.className || '');
+                            var isTip = /tip|goal|lovense|king|system|notice|fan-club|broadcast/i.test(cls) ||
+                                /\btipped\b|\btokens?\b|\btk\b|打賞|小費|送出/i.test(rawText);
+                            var authorNode = node.querySelector(
+                                '[class*="user-name" i], [class*="username" i], [class*="author" i], [class*="nick" i], [data-testid*="username" i]'
+                            );
+                            var bodyNode = node.querySelector(
+                                '[class*="message-body" i], [class*="message-text" i], [class*="body" i], [class*="text" i]'
+                            );
+                            var author = authorNode ? (authorNode.textContent || '').replace(/\s+/g, ' ').trim().replace(/[:：]+$/, '') : '';
+                            var body = bodyNode ? (bodyNode.textContent || '').replace(/\s+/g, ' ').trim() : '';
+                            if (!body) {
+                                body = rawText;
+                                if (author && body.indexOf(author) === 0) {
+                                    body = body.slice(author.length).replace(/^[\s:：]+/, '');
+                                }
+                            }
+                            if (!body && !author) return null;
+                            return { author: author, body: body, isTip: isTip };
+                        }
+
+                        var lastChatSignature = '';
+                        function updateChatOverlay() {
+                            if (!chatOverlayVisible) return;
+                            var nodes = findChatMessageNodes();
+                            if (!nodes || nodes.length === 0) return;
+                            var startIdx = Math.max(0, nodes.length - 15);
+                            var parsed = [];
+                            for (var i = startIdx; i < nodes.length; i++) {
+                                var entry = extractChatMessage(nodes[i]);
+                                if (entry) parsed.push(entry);
+                            }
+                            if (parsed.length === 0) return;
+                            var sig = parsed.map(function(m) { return m.author + '|' + m.body; }).join('\n');
+                            if (sig === lastChatSignature) return;
+                            lastChatSignature = sig;
+
+                            var frag = document.createDocumentFragment();
+                            for (var pi = 0; pi < parsed.length; pi++) {
+                                var msg = parsed[pi];
+                                var line = document.createElement('div');
+                                line.style.cssText = [
+                                    'background:transparent',
+                                    'font:500 13px/1.35 sans-serif',
+                                    'word-break:break-word',
+                                    'color:' + (msg.isTip ? '#fde047' : '#ffffff'),
+                                    'text-shadow:0 1px 3px rgba(0,0,0,.98),0 0 5px rgba(0,0,0,.92)'
+                                ].join(';');
+                                if (msg.author) {
+                                    var nameSpan = document.createElement('span');
+                                    nameSpan.textContent = msg.author + ': ';
+                                    nameSpan.style.cssText = 'font-weight:700;color:' + (msg.isTip ? '#fbbf24' : '#7dd3fc') + ';';
+                                    line.appendChild(nameSpan);
+                                }
+                                line.appendChild(document.createTextNode(msg.body));
+                                frag.appendChild(line);
+                            }
+                            chatOverlay.textContent = '';
+                            chatOverlay.appendChild(frag);
+                        }
+
+                        function syncOverlayVisibility() {
+                            viewerBadge.style.display = cachedScreenRec ? 'none' : 'block';
+                            chatOverlay.style.display = (!cachedScreenRec && chatOverlayVisible) ? 'flex' : 'none';
+                        }
+                        window.__javSyncStripchatOverlayVis = syncOverlayVisibility;
+
+                        var pageModelId = 0;
+                        var pageRoomCheckInFlight = false;
+                        var lastPageRoomCheckAt = 0;
+                        var lastObservedVideoTime = -1;
+                        var videoStallSince = 0;
+                        var peakShortSide = 0;
+                        var lowResSince = 0;
+
+                        function getPageUsername() {
+                            var seg = location.pathname.replace(/^\/+|\/+$/g, '');
+                            if (!seg || seg.indexOf('/') !== -1) return '';
+                            return seg;
+                        }
+
+                        function checkPageRoomStatusViaSameOrigin() {
+                            if (pageRoomCheckInFlight) return;
+                            var now = Date.now();
+                            if (now - lastPageRoomCheckAt < 5000) return;
+                            var username = getPageUsername();
+                            if (!username) return;
+                            pageRoomCheckInFlight = true;
+                            lastPageRoomCheckAt = now;
+
+                            function fetchCamById(id) {
+                                return fetch('/api/front/v2/models/' + id + '/cam?uniq=' + Date.now(), {
+                                    credentials: 'same-origin',
+                                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                                }).then(function(resp) {
+                                    return resp.ok ? resp.text() : null;
+                                });
+                            }
+
+                            function fetchCamByUsername() {
+                                return fetch('/api/front/v2/models/username/' + encodeURIComponent(username) + '/cam?uniq=' + Date.now(), {
+                                    credentials: 'same-origin',
+                                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                                }).then(function(resp) {
+                                    return resp.ok ? resp.text() : null;
+                                });
+                            }
+
+                            var task = pageModelId > 0
+                                ? fetchCamById(pageModelId).then(function(text) {
+                                    return text || fetchCamByUsername();
+                                })
+                                : fetch('/api/front/users/user-ids/' + encodeURIComponent(username), {
+                                    credentials: 'same-origin',
+                                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                                }).then(function(resp) {
+                                    return resp.ok ? resp.json() : null;
+                                }).then(function(data) {
+                                    if (data && data.id) {
+                                        pageModelId = data.id;
+                                        return fetchCamById(pageModelId).then(function(text) {
+                                            return text || fetchCamByUsername();
+                                        });
+                                    }
+                                    return fetchCamByUsername();
+                                });
+
+                            task.then(function(text) {
+                                if (text && window.Android && Android.reportStripchatPageRoomStatus) {
+                                    Android.reportStripchatPageRoomStatus(text);
+                                }
+                            }).catch(function() {}).then(function() {
+                                pageRoomCheckInFlight = false;
+                            });
+                        }
+
+                        function checkVideoResolutionPrivateDrop() {
+                            var w = Number(video.videoWidth || 0);
+                            var h = Number(video.videoHeight || 0);
+                            if (w <= 0 || h <= 0) return;
+                            var shortSide = Math.min(w, h);
+                            if (shortSide > peakShortSide) peakShortSide = shortSide;
+                            var now = Date.now();
+                            if (shortSide <= 200) {
+                                if (!lowResSince) lowResSince = now;
+                                var minHoldMs = peakShortSide >= 240 ? 1500 : 3000;
+                                if (now - lowResSince >= minHoldMs) {
+                                    try {
+                                        if (window.Android && Android.reportStripchatVideoResolution) {
+                                            Android.reportStripchatVideoResolution(w, h);
+                                        }
+                                    } catch (e) {}
+                                }
+                            } else {
+                                lowResSince = 0;
+                            }
+                        }
+
+                        function checkPageDomPrivateState() {
+                            var now = Date.now();
+                            var curTime = Number(video.currentTime || 0);
+                            var stalled = false;
+                            if (video.ended || video.readyState < 2) {
+                                stalled = true;
+                            } else if (Math.abs(curTime - lastObservedVideoTime) < 0.05) {
+                                if (!videoStallSince) videoStallSince = now;
+                                if (now - videoStallSince >= 8000) stalled = true;
+                            } else {
+                                lastObservedVideoTime = curTime;
+                                videoStallSince = 0;
+                            }
+                            var privateNodes = document.querySelectorAll(
+                                '[class*="private-show" i], [class*="group-show" i], [class*="ticket-show" i], ' +
+                                '[class*="spy-mode" i], [class*="spy-show" i], [class*="exclusive-private" i], ' +
+                                '[class*="model-offline" i], [class*="private-overlay" i], [class*="blur-overlay" i], ' +
+                                '[data-testid*="private-show" i], [data-testid*="group-show" i], [data-testid*="ticket-show" i]'
+                            );
+                            for (var pi = 0; pi < privateNodes.length; pi++) {
+                                var node = privateNodes[pi];
+                                if (panel.contains(node)) continue;
+                                var tag = (node.tagName || '').toUpperCase();
+                                if (tag === 'BUTTON' || tag === 'A') continue;
+                                var txt = (node.textContent || '').replace(/\s+/g, ' ').trim();
+                                if (stalled || /in\s+(?:a\s+)?(?:private|group|ticket|exclusive)|spy\s+on|join\s+group|私人秀|團體秀|購票秀|偷窺|私密|付費/i.test(txt)) {
+                                    try {
+                                        if (window.Android && Android.reportStripchatPagePrivateDetected) {
+                                            Android.reportStripchatPagePrivateDetected('偵測到主播進入私密／付費秀，自動停止錄製');
+                                        }
+                                    } catch (e) {}
+                                    return;
+                                }
+                            }
+                        }
+
+                        video.addEventListener('resize', checkVideoResolutionPrivateDrop);
+                        syncOverlayVisibility();
+                        updateViewerBadge();
+                        updateChatOverlay();
+                        checkPageRoomStatusViaSameOrigin();
+                        checkVideoResolutionPrivateDrop();
+                        overlaySyncTimer = setInterval(function() {
+                            if (!document.body.contains(panel)) {
+                                clearInterval(overlaySyncTimer);
+                                overlaySyncTimer = 0;
+                                try { video.removeEventListener('resize', checkVideoResolutionPrivateDrop); } catch (e) {}
+                                return;
+                            }
+                            checkVideoResolutionPrivateDrop();
+                            checkPageRoomStatusViaSameOrigin();
+                            checkPageDomPrivateState();
+                            if (document.hidden) return;
+                            updateViewerBadge();
+                            updateChatOverlay();
+                        }, 1500);
+                    }
 
                     var controls = document.createElement('div');
                     controls.style.cssText = [
@@ -5015,8 +5909,55 @@ class MainActivity : LocalizedActivity() {
 
                     if (!reusePageVideo) panel.appendChild(controls);
                     document.body.appendChild(panel);
+                    var hiddenPageSiblings = [];
+                    if (reusePageVideo) {
+                        try {
+                            var bodyChildren = document.body.children;
+                            for (var ci = 0; ci < bodyChildren.length; ci++) {
+                                var child = bodyChildren[ci];
+                                if (child === panel || !child.style) continue;
+                                hiddenPageSiblings.push({
+                                    el: child,
+                                    prevDisplay: child.style.getPropertyValue('display'),
+                                    prevPriority: child.style.getPropertyPriority('display')
+                                });
+                                child.style.setProperty('display', 'none', 'important');
+                            }
+                        } catch (e) {}
+                    }
                     if (reusePageVideo && window.Android && Android.setStripchatPlayerOverlayVisible) {
                         Android.setStripchatPlayerOverlayVisible(true);
+                    }
+                    // 繞過 Chromium WebView 預設 AAudio POWER_SAVING (Deep Buffer) 音訊時鐘在
+                    // 直播 1~2 分鐘後發生 overrun 導致畫面掉到 5 FPS 的問題：
+                    // 改由 interactive AudioContext 驅動音訊輸出，維持 30 FPS 並保留完整聲音。
+                    if (reusePageVideo) {
+                        try {
+                            var AudioCtx = window.AudioContext || window.webkitAudioContext;
+                            if (AudioCtx) {
+                                if (!video.__javAudioCtx) {
+                                    var ac = new AudioCtx({ latencyHint: 'interactive' });
+                                    var src = ac.createMediaElementSource(video);
+                                    src.connect(ac.destination);
+                                    video.__javAudioCtx = ac;
+                                    var resumeAc = function() {
+                                        try {
+                                            if (video.__javAudioCtx && video.__javAudioCtx.state === 'suspended') {
+                                                video.__javAudioCtx.resume();
+                                            }
+                                        } catch (e) {}
+                                    };
+                                    video.addEventListener('play', resumeAc);
+                                    video.addEventListener('playing', resumeAc);
+                                    document.addEventListener('visibilitychange', function() {
+                                        if (!document.hidden) resumeAc();
+                                    });
+                                }
+                                if (video.__javAudioCtx.state === 'suspended') {
+                                    video.__javAudioCtx.resume();
+                                }
+                            }
+                        } catch (e) {}
                     }
 
                     function setStatus(text) {
@@ -5353,6 +6294,15 @@ class MainActivity : LocalizedActivity() {
         pinPanel.setOnClickListener { scheduleStripchatPinPadHide(pinPanel, dialog) }
 
         dialog.setContentView(root)
+        dialog.window?.let { privacyWindow ->
+            androidx.core.view.WindowCompat.setDecorFitsSystemWindows(privacyWindow, false)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                privacyWindow.attributes = privacyWindow.attributes.apply {
+                    layoutInDisplayCutoutMode =
+                        android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+        }
         dialog.setOnDismissListener {
             stripchatPrivacyHidePinRunnable?.let(stripchatPrivacyHandler::removeCallbacks)
             stripchatPrivacyHidePinRunnable = null
@@ -5370,6 +6320,18 @@ class MainActivity : LocalizedActivity() {
             setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.BLACK))
             addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            androidx.core.view.WindowCompat.setDecorFitsSystemWindows(this, false)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                attributes = attributes.apply {
+                    layoutInDisplayCutoutMode =
+                        android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+            androidx.core.view.WindowInsetsControllerCompat(this, decorView).apply {
+                systemBarsBehavior =
+                    androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            }
             decorView.systemUiVisibility =
                 View.SYSTEM_UI_FLAG_FULLSCREEN or
                 View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
@@ -5424,6 +6386,8 @@ class MainActivity : LocalizedActivity() {
     private fun startStripchatRecordingStatusMonitor(sourceUrl: String) {
         stripchatWatchLiveState = null
         stripchatWatchStatusChecked = false
+        stripchatCurrentViewerCount = null
+        stripchatLastStopReason = ""
         stripchatRecordingStatusUrl = sourceUrl
         stripchatRecordingModelId = 0L
         stripchatOfflineConfirmations = 0
@@ -5438,6 +6402,8 @@ class MainActivity : LocalizedActivity() {
     private fun stopStripchatRecordingStatusMonitor() {
         stripchatWatchLiveState = null
         stripchatWatchStatusChecked = false
+        stripchatCurrentViewerCount = null
+        stripchatLastStopReason = ""
         stripchatRecordingStatusGeneration.incrementAndGet()
         stripchatRecordingStatusRunnable?.let(stripchatRecordingStatusHandler::removeCallbacks)
         stripchatRecordingStatusRunnable = null
@@ -5478,7 +6444,8 @@ class MainActivity : LocalizedActivity() {
         val cookie = android.webkit.CookieManager.getInstance()
             .getCookie("https://stripchat.com/").orEmpty()
         stripchatRecordingStatusExecutor.execute {
-            val isLive = fetchStripchatRecordingLiveState(username, sourceUrl, cookie)
+            val evaluation = fetchStripchatRecordingLiveState(username, sourceUrl, cookie)
+            val isLive = evaluation.isPublicLive
             runOnUiThread {
                 if (generation != stripchatRecordingStatusGeneration.get()) return@runOnUiThread
                 fun applyState(isLive: Boolean?, pageLive: Boolean = false) {
@@ -5497,6 +6464,7 @@ class MainActivity : LocalizedActivity() {
                     true -> {
                         stripchatOfflineConfirmations = 0
                         stripchatLastOfflineConfirmationAt = 0L
+                        stripchatLastStopReason = ""
                         if (stripchatWatchSessionActive && !recordingActive) {
                             val now = System.currentTimeMillis()
                             if (stripchatWatchSessionStarting &&
@@ -5510,41 +6478,47 @@ class MainActivity : LocalizedActivity() {
                     }
                     false -> {
                         if (recordingActive) {
+                            if (evaluation.stopReason.isNotBlank()) {
+                                stripchatLastStopReason = evaluation.stopReason
+                            }
                             val now = System.currentTimeMillis()
                             if (stripchatOfflineConfirmations == 0 ||
-                                now - stripchatLastOfflineConfirmationAt >= 10_000L
+                                now - stripchatLastOfflineConfirmationAt >= 3_000L
                             ) {
                                 stripchatOfflineConfirmations++
                                 stripchatLastOfflineConfirmationAt = now
                                 android.util.Log.i(
                                     "STRIPCHAT_RECORD_STATUS",
-                                    "$username unavailable confirmation $stripchatOfflineConfirmations/3",
+                                    "$username unavailable confirmation $stripchatOfflineConfirmations/2 reason=${stripchatLastStopReason}",
                                 )
                             }
                         } else {
                             stripchatOfflineConfirmations = 0
                             stripchatLastOfflineConfirmationAt = 0L
+                            stripchatLastStopReason = ""
                             stripchatWatchSessionStarting = false
                             stripchatWatchStartRequestedAt = 0L
                             notifyStripchatWatchState()
                         }
                     }
                     null -> {
-                        stripchatOfflineConfirmations = 0
-                        stripchatLastOfflineConfirmationAt = 0L
                         android.util.Log.w("STRIPCHAT_RECORD_STATUS", "$username status unknown; keeping recording")
                     }
                 }
                 notifyStripchatWatchState()
-                if (recordingActive && stripchatOfflineConfirmations >= 3) {
-                    autoStopStripchatRecording("公開直播已結束（下播或私人秀），自動停止錄製")
+                if (recordingActive && stripchatOfflineConfirmations >= 2) {
+                    val stopReason = stripchatLastStopReason.ifBlank {
+                        "公開直播已結束（下播或私密／付費秀），自動停止錄製"
+                    }
+                    autoStopStripchatRecording(stopReason)
                 } else {
                     val nextDelay = when {
-                        recordingActive -> 15_000L
+                        recordingActive && stripchatOfflineConfirmations > 0 -> 4_000L
+                        recordingActive -> 10_000L
                         stripchatWatchSessionActive && stripchatWatchSessionStarting -> 20_000L
                         isLive == null -> 15_000L
-                        stripchatWatchSessionActive -> 60_000L
-                        else -> 15_000L
+                        stripchatWatchSessionActive -> 45_000L
+                        else -> 12_000L
                     }
                     scheduleStripchatRecordingStatusCheck(nextDelay)
                 }
@@ -5554,6 +6528,56 @@ class MainActivity : LocalizedActivity() {
                     applyState(isLive ?: true.takeIf { pageLive }, pageLive)
                 }
             }
+        }
+    }
+
+    private fun handleStripchatPageStatusEvaluation(
+        sourceLabel: String,
+        evaluation: StripchatRoomBroadcastEvaluator.Evaluation,
+    ) {
+        val recordingActive = stripchatStreamRecordingStore.isActive() ||
+            StripchatRecordingService.isRecording
+        if (!recordingActive) {
+            if (evaluation.isPublicLive != null) {
+                stripchatWatchLiveState = evaluation.isPublicLive
+                stripchatWatchStatusChecked = true
+                notifyStripchatWatchState()
+            }
+            return
+        }
+        when (evaluation.isPublicLive) {
+            true -> {
+                stripchatWatchLiveState = true
+                stripchatWatchStatusChecked = true
+                stripchatOfflineConfirmations = 0
+                stripchatLastOfflineConfirmationAt = 0L
+                stripchatLastStopReason = ""
+            }
+            false -> {
+                stripchatWatchLiveState = false
+                stripchatWatchStatusChecked = true
+                if (evaluation.stopReason.isNotBlank()) {
+                    stripchatLastStopReason = evaluation.stopReason
+                }
+                val now = System.currentTimeMillis()
+                if (stripchatOfflineConfirmations == 0 ||
+                    now - stripchatLastOfflineConfirmationAt >= 3_000L
+                ) {
+                    stripchatOfflineConfirmations++
+                    stripchatLastOfflineConfirmationAt = now
+                    android.util.Log.i(
+                        "STRIPCHAT_RECORD_STATUS",
+                        "[$sourceLabel] unavailable confirmation $stripchatOfflineConfirmations/2 reason=${stripchatLastStopReason}",
+                    )
+                }
+                if (stripchatOfflineConfirmations >= 2) {
+                    val stopReason = stripchatLastStopReason.ifBlank {
+                        "公開直播已結束（下播或私密／付費秀），自動停止錄製"
+                    }
+                    autoStopStripchatRecording(stopReason)
+                }
+            }
+            null -> Unit
         }
     }
 
@@ -5575,7 +6599,7 @@ class MainActivity : LocalizedActivity() {
         username: String,
         sourceUrl: String,
         cookie: String,
-    ): Boolean? {
+    ): StripchatRoomBroadcastEvaluator.Evaluation {
         return try {
             val snapshot = StripchatStatusApi.fetchSnapshot(
                 client = stripchatRecordingStatusClient,
@@ -5583,46 +6607,65 @@ class MainActivity : LocalizedActivity() {
                 referer = sourceUrl,
                 cookie = cookie,
                 knownModelId = stripchatRecordingModelId,
-            ) ?: return null
+            ) ?: return StripchatRoomBroadcastEvaluator.Evaluation(null)
             stripchatRecordingModelId = snapshot.modelId
             val root = snapshot.root
-            val user = root.optJSONObject("user")?.optJSONObject("user") ?: return null
-                val roomStatus = user.optString("status").trim().lowercase(java.util.Locale.US)
-                val showMode = root.optJSONObject("cam")
-                    ?.optJSONObject("show")
-                    ?.optString("mode")
-                    .orEmpty()
-                    .trim()
-                    .lowercase(java.util.Locale.US)
-                val unavailableModes = setOf(
-                    "off",
-                    "away",
-                    "p2p",
-                    "private",
-                    "privateshow",
-                    "group",
-                    "groupshow",
-                    "ticket",
-                    "ticketshow",
-                )
-                android.util.Log.d(
-                    "STRIPCHAT_RECORD_STATUS",
-                    "$username isLive=${user.optBoolean("isLive", false)} " +
-                        "isOnline=${user.optBoolean("isOnline", false)} " +
-                        "status=$roomStatus showMode=$showMode",
-                )
-            when {
-                roomStatus in unavailableModes -> false
-                showMode in unavailableModes -> false
-                user.optBoolean("isLive", false) -> true
-                user.has("isLive") -> false
-                user.optBoolean("isOnline", false) -> true
-                else -> null
+            val viewersCount = extractStripchatViewerCount(root)
+            if (viewersCount != null) {
+                stripchatCurrentViewerCount = viewersCount
+                runOnUiThread { notifyStripchatViewerCount(viewersCount) }
             }
+            val user = root.optJSONObject("user")?.optJSONObject("user")
+            val cam = root.optJSONObject("cam")
+            val evaluation = StripchatRoomBroadcastEvaluator.evaluateJson(root, viewersCount)
+            android.util.Log.d(
+                "STRIPCHAT_RECORD_STATUS",
+                "$username isPublicLive=${evaluation.isPublicLive} " +
+                    "isLive=${user?.optBoolean("isLive", false)} " +
+                    "isOnline=${user?.optBoolean("isOnline", false)} " +
+                    "status=${user?.optString("status")} " +
+                    "showMode=${cam?.optJSONObject("show")?.optString("mode")} " +
+                    "camAvail=${cam?.optBoolean("isCamAvailable", true)} " +
+                    "viewers=$viewersCount",
+            )
+            evaluation
         } catch (e: Exception) {
             android.util.Log.w("STRIPCHAT_RECORD_STATUS", "$username lookup failed", e)
-            null
+            StripchatRoomBroadcastEvaluator.Evaluation(null)
         }
+    }
+
+    private fun extractStripchatViewerCount(root: org.json.JSONObject): Int? {
+        val cam = root.optJSONObject("cam")
+        val user = root.optJSONObject("user")?.optJSONObject("user")
+        val directCandidates = listOf(
+            cam?.optInt("viewersCount", -1),
+            user?.optInt("viewersCount", -1),
+            root.optInt("viewersCount", -1),
+            cam?.optInt("viewers", -1),
+        )
+        directCandidates.firstOrNull { it != null && it >= 0 }?.let { return it }
+        val viewersObj = cam?.optJSONObject("viewers") ?: root.optJSONObject("viewers")
+        if (viewersObj != null) {
+            val total = viewersObj.optInt("total", -1)
+            if (total >= 0) return total
+            val all = viewersObj.optInt("all", -1)
+            if (all >= 0) return all
+            val guests = viewersObj.optInt("guests", -1)
+            val members = viewersObj.optInt("members", -1)
+            if (guests >= 0 || members >= 0) {
+                return guests.coerceAtLeast(0) + members.coerceAtLeast(0)
+            }
+        }
+        return null
+    }
+
+    private fun notifyStripchatViewerCount(count: Int) {
+        if (!::webView.isInitialized || isDestroyed) return
+        webView.evaluateJavascript(
+            "try{if(window.__javUpdateStripchatViewerCount)window.__javUpdateStripchatViewerCount($count);}catch(e){}",
+            null,
+        )
     }
 
     private fun autoStopStripchatRecording(reason: String) {

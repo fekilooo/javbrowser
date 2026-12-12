@@ -54,6 +54,7 @@ class FavoritesActivity : LocalizedActivity() {
     private lateinit var btnHome: android.widget.Button
     private lateinit var btnFilter: android.widget.Button
     private lateinit var btnSort: android.widget.Button
+    private lateinit var btnMultiMonitor: android.widget.Button
 
     private enum class SortMode {
         DEFAULT,
@@ -147,6 +148,7 @@ class FavoritesActivity : LocalizedActivity() {
     private lateinit var llSelectionBar: LinearLayout
     private lateinit var btnSelectCancel: android.widget.Button
     private lateinit var btnSelectAll: android.widget.Button
+    private lateinit var btnMultiMonitorSelected: android.widget.Button
     private lateinit var btnDeleteSelected: android.widget.Button
     private lateinit var btnDeleteMode: android.widget.Button
 
@@ -194,6 +196,7 @@ class FavoritesActivity : LocalizedActivity() {
         btnHome = findViewById(R.id.btn_home)
         btnFilter = findViewById(R.id.btn_filter)
         btnSort = findViewById(R.id.btn_sort)
+        btnMultiMonitor = findViewById(R.id.btn_multi_monitor)
         llActiveFilter = findViewById(R.id.ll_active_filter)
         llFilterChips = findViewById(R.id.ll_filter_chips)
         btnClearAllFilters = findViewById(R.id.btn_clear_all_filters)
@@ -211,6 +214,7 @@ class FavoritesActivity : LocalizedActivity() {
         llSelectionBar = findViewById(R.id.ll_selection_bar)
         btnSelectCancel = findViewById(R.id.btn_select_cancel)
         btnSelectAll = findViewById(R.id.btn_select_all)
+        btnMultiMonitorSelected = findViewById(R.id.btn_multi_monitor_selected)
         btnDeleteSelected = findViewById(R.id.btn_delete_selected)
         btnDeleteMode = findViewById(R.id.btn_delete_mode)
         loadCustomLabels()
@@ -232,6 +236,7 @@ class FavoritesActivity : LocalizedActivity() {
         setupHomeButton()
         setupFilterButton()
         setupSortButton()
+        setupMultiMonitor()
         setupTagEditMode()
         setupDeleteMode()
         restoreUiState()
@@ -376,7 +381,89 @@ class FavoritesActivity : LocalizedActivity() {
     private fun updateSelectionBar() {
         val total = adapter.itemCount
         btnSelectAll.text = if (total > 0 && selectedUrls.size == total) "取消全選" else "全選"
-        btnDeleteSelected.text = "🗑️ 刪除(${selectedUrls.size})"
+        btnDeleteSelected.text = "🗑刪除(${selectedUrls.size})"
+
+        val maxSlots = StripchatStreamRecordingStore.MAX_CONCURRENT_MULTI_SESSIONS
+        val stripchatSelectedCount = selectedUrls.count { isStripchatUrl(it) }
+        btnMultiMonitorSelected.text = "📺監看($stripchatSelectedCount/$maxSlots)"
+        val tintHex = if (stripchatSelectedCount > maxSlots) "#E65100" else "#00897B"
+        btnMultiMonitorSelected.backgroundTintList = android.content.res.ColorStateList.valueOf(
+            android.graphics.Color.parseColor(tintHex)
+        )
+    }
+
+    private fun setupMultiMonitor() {
+        btnMultiMonitor.setOnClickListener {
+            if (isSelectionMode) {
+                exitSelectionMode()
+                return@setOnClickListener
+            }
+            val stripchatCount = allFavorites.count { isStripchatUrl(it.url) }
+            if (stripchatCount == 0) {
+                android.widget.Toast.makeText(this, "目前沒有 Stripchat 直播書籤", android.widget.Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val hasNonStripchatInList = adapter.getAllUrls().any { !isStripchatUrl(it) }
+            if (hasNonStripchatInList) {
+                activeFilters.getOrPut("source") { mutableSetOf() }.apply {
+                    clear()
+                    add("stripchat")
+                }
+                applyFilters()
+            }
+            enterSelectionMode()
+            android.widget.Toast.makeText(
+                this,
+                "請勾選 1～${StripchatStreamRecordingStore.MAX_CONCURRENT_MULTI_SESSIONS} 位 Stripchat 主播後按「📺 監看」",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        }
+        btnMultiMonitorSelected.setOnClickListener {
+            launchMultiMonitorFromSelection()
+        }
+    }
+
+    private fun launchMultiMonitorFromSelection() {
+        if (selectedUrls.isEmpty()) {
+            android.widget.Toast.makeText(this, "請先勾選 Stripchat 主播書籤", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        val selectedStripchatItems = allFavorites.filter {
+            selectedUrls.contains(it.url) && isStripchatUrl(it.url)
+        }
+        if (selectedStripchatItems.isEmpty()) {
+            android.widget.Toast.makeText(this, "多畫面監看僅支援 Stripchat 直播書籤", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        val maxSlots = StripchatStreamRecordingStore.MAX_CONCURRENT_MULTI_SESSIONS
+        if (selectedStripchatItems.size > maxSlots) {
+            AlertDialog.Builder(this)
+                .setTitle("同時監看上限提醒")
+                .setMessage("為維持 720p+ 流暢畫質與穩定無損錄影，同時最多開啟 $maxSlots 個監看格（目前已勾選 ${selectedStripchatItems.size} 個）。")
+                .setPositiveButton("僅開啟前 $maxSlots 位") { _, _ ->
+                    startMultiMonitorWithItems(selectedStripchatItems.take(maxSlots))
+                }
+                .setNegativeButton("回去調整勾選", null)
+                .show()
+            return
+        }
+        startMultiMonitorWithItems(selectedStripchatItems)
+    }
+
+    private fun startMultiMonitorWithItems(items: List<FavoriteItem>) {
+        val urls = ArrayList<String>(items.size)
+        val titles = ArrayList<String>(items.size)
+        items.forEach { item ->
+            urls.add(item.url)
+            val fallbackName = stripchatUsername(item.url) ?: item.url
+            titles.add(item.title.ifBlank { fallbackName })
+        }
+        exitSelectionMode()
+        val intent = Intent(this, StripchatMultiMonitorActivity::class.java).apply {
+            putStringArrayListExtra(StripchatMultiMonitorActivity.EXTRA_URLS, urls)
+            putStringArrayListExtra(StripchatMultiMonitorActivity.EXTRA_TITLES, titles)
+        }
+        startActivity(intent)
     }
 
     private fun deleteSelected() {
@@ -506,7 +593,9 @@ class FavoritesActivity : LocalizedActivity() {
                         recording.usernameKey to file
                     }
                 }.groupBy({ it.first }, { it.second }).mapValues { (_, recordings) ->
-                    recordings.sortedByDescending(::stripchatRecordingTimestamp)
+                    recordings
+                        .distinctBy { it.fileName.trim().lowercase(java.util.Locale.ROOT) }
+                        .sortedByDescending(::stripchatRecordingTimestamp)
                 }
                 if (!isDestroyed) {
                     runOnUiThread {

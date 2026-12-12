@@ -58,7 +58,19 @@ object LocalVideoRepository {
                 )
             }
         }
-        return files.values.sortedByDescending { it.modifiedAt }
+        // 不同來源（MediaStore Downloads / MediaStore Video / SAF DocumentTree）可能對同一實體檔案
+        // 產生不同 URI，依檔名去重（優先保留有較大實際大小或 SAF URI 的項目）。
+        val deduped = linkedMapOf<String, LocalVideoFile>()
+        files.values.forEach { file ->
+            val key = file.fileName.trim().lowercase(Locale.ROOT)
+            val existing = deduped[key]
+            if (existing == null) {
+                deduped[key] = file
+            } else if (existing.sizeBytes <= 0L && file.sizeBytes > 0L) {
+                deduped[key] = file
+            }
+        }
+        return deduped.values.sortedByDescending { it.modifiedAt }
     }
 
     fun extractJavCode(value: String): String? {

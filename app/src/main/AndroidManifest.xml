@@ -153,6 +153,11 @@
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:screenOrientation="fullSensor"
             android:theme="@style/Theme.AppCompat.NoActionBar" />
+        <activity
+            android:name=".StripchatMultiMonitorActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:screenOrientation="fullSensor"
+            android:theme="@style/Theme.AppCompat.NoActionBar" />
         <service
             android:name=".VideoDownloadService"
             android:exported="false"

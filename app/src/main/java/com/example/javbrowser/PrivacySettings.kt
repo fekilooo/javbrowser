@@ -18,6 +18,7 @@ class PrivacySettings(private val context: Context) {
         private const val KEY_PLAYER_LONG_SEEK_SECONDS = "player_long_seek_seconds"
         private const val KEY_PLAYBACK_SPEED_OPTIONS = "playback_speed_options"
         private const val KEY_PRESS_HOLD_PLAYBACK_RATE = "press_hold_playback_rate"
+        private const val KEY_STRIPCHAT_LIVE_NOTIFY_ENABLED = "stripchat_live_notify_enabled"
         private const val DEFAULT_PLAYBACK_SPEED_OPTIONS = "0.75,1,1.5,2,3,6,12,16"
         
         const val ICON_DEFAULT = "default"
@@ -38,6 +39,11 @@ class PrivacySettings(private val context: Context) {
     var isScreenSecure: Boolean
         get() = prefs.getBoolean(KEY_SCREEN_SECURE, true)
         set(value) = prefs.edit().putBoolean(KEY_SCREEN_SECURE, value).apply()
+
+    /** Stripchat 書籤主播上線通知，預設關閉 */
+    var stripchatLiveNotifyEnabled: Boolean
+        get() = prefs.getBoolean(KEY_STRIPCHAT_LIVE_NOTIFY_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_STRIPCHAT_LIVE_NOTIFY_ENABLED, value).apply()
 
     var doubleTapSeekSeconds: Int
         get() = prefs.getInt(KEY_DOUBLE_TAP_SEEK_SECONDS, 30)
