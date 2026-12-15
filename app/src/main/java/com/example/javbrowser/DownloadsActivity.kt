@@ -66,8 +66,8 @@ class DownloadsActivity : LocalizedActivity() {
     private lateinit var emptyView: TextView
     private lateinit var tvTitle: TextView
     private lateinit var btnToggleCaptions: Button
-    private lateinit var btnSelectMode: Button
-    private lateinit var btnToggleViewMode: Button
+    private lateinit var btnSelectMode: com.google.android.material.button.MaterialButton
+    private lateinit var btnToggleViewMode: com.google.android.material.button.MaterialButton
     private lateinit var llSelectionBar: LinearLayout
     private lateinit var btnSelectCancel: Button
     private lateinit var btnSelectAll: Button
@@ -318,17 +318,20 @@ class DownloadsActivity : LocalizedActivity() {
         } else {
             LanguageManager.text(this, "下載管理", "Downloads")
         }
-        btnToggleViewMode.text = if (isGalleryMode) "☰" else "▦"
+        btnToggleViewMode.text = ""
+        btnToggleViewMode.setIconResource(
+            if (isGalleryMode) R.drawable.ic_nav_list else R.drawable.ic_nav_multi_grid
+        )
         btnToggleCaptions.visibility = if (isGalleryMode) View.VISIBLE else View.GONE
         btnSelectMode.backgroundTintList = ColorStateList.valueOf(
-            Color.parseColor(if (isSelectionMode) "#E53935" else "#2A2A2A")
+            Color.parseColor(if (isSelectionMode) "#E05A6D" else "#332631")
         )
         if (showGalleryCaptions) {
             btnToggleCaptions.text = LanguageManager.text(this, "🏷 標題", "🏷 Titles")
-            btnToggleCaptions.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#00897B"))
+            btnToggleCaptions.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#D85A87"))
         } else {
             btnToggleCaptions.text = LanguageManager.text(this, "純圖", "Clean")
-            btnToggleCaptions.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#424242"))
+            btnToggleCaptions.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#4A3846"))
         }
     }
 
@@ -685,28 +688,66 @@ class DownloadsActivity : LocalizedActivity() {
             else -> LanguageManager.text(this, "🗑 刪除紀錄", "🗑 Delete record")
         }
 
-        val options = mutableListOf<Pair<String, () -> Unit>>()
+        val options = mutableListOf<RoseDialogHelper.RoseAction>()
         if (canOpen) {
-            options.add(LanguageManager.text(this, "▶ 播放影片", "▶ Play video") to { openDownload(record) })
-            options.add(LanguageManager.text(this, "🖼 重新擷取縮圖", "🖼 Rebuild thumbnail") to { forceRebuildThumbnail(record) })
+            options.add(
+                RoseDialogHelper.RoseAction(
+                    label = LanguageManager.text(this, "▶ 播放影片", "▶ Play video"),
+                    isPrimary = true
+                ) { openDownload(record) }
+            )
+            options.add(
+                RoseDialogHelper.RoseAction(
+                    label = LanguageManager.text(this, "🖼 重新擷取縮圖", "🖼 Rebuild thumbnail")
+                ) { forceRebuildThumbnail(record) }
+            )
         }
         if (canCancel) {
-            options.add(LanguageManager.text(this, "⏹ 取消下載", "⏹ Cancel download") to { cancelDownload(record) })
+            options.add(
+                RoseDialogHelper.RoseAction(
+                    label = LanguageManager.text(this, "⏹ 取消下載", "⏹ Cancel download")
+                ) { cancelDownload(record) }
+            )
         }
         if (canRetry) {
-            options.add(retryLabel to { retryDownload(record) })
+            options.add(
+                RoseDialogHelper.RoseAction(
+                    label = retryLabel,
+                    isPrimary = !canOpen
+                ) { retryDownload(record) }
+            )
         }
-        options.add(LanguageManager.text(this, "☑ 批量選取刪除", "☑ Batch select") to { enterSelectionMode(record.id) })
-        options.add(deleteLabel to { confirmDelete(record) })
-        options.add(LanguageManager.text(this, "ℹ 詳細資訊", "ℹ Details") to { showItemDetailsDialog(record) })
+        options.add(
+            RoseDialogHelper.RoseAction(
+                label = LanguageManager.text(this, "☑ 批量選取刪除", "☑ Batch select")
+            ) { enterSelectionMode(record.id) }
+        )
+        options.add(
+            RoseDialogHelper.RoseAction(
+                label = deleteLabel,
+                isDestructive = true
+            ) { confirmDelete(record) }
+        )
+        options.add(
+            RoseDialogHelper.RoseAction(
+                label = LanguageManager.text(this, "ℹ 詳細資訊", "ℹ Details")
+            ) { showItemDetailsDialog(record) }
+        )
 
-        AlertDialog.Builder(this)
-            .setTitle(displayName.ifBlank { record.title })
-            .setItems(options.map { it.first }.toTypedArray()) { _, which ->
-                options.getOrNull(which)?.second?.invoke()
-            }
-            .setNegativeButton(LanguageManager.text(this, "關閉", "Close"), null)
-            .show()
+        val sizeBytes = record.fileSizeBytes.takeIf { it > 0L } ?: 0L
+        val statusMsg = LanguageManager.downloadMessage(this, record.message)
+        val subtitle = listOfNotNull(
+            if (sizeBytes > 0L) formatStorageSize(sizeBytes) else null,
+            statusMsg.takeIf { it.isNotBlank() }
+        ).joinToString(" · ").takeIf { it.isNotBlank() }
+
+        RoseDialogHelper.showActionMenu(
+            context = this,
+            title = displayName.ifBlank { record.title },
+            subtitle = subtitle,
+            actions = options,
+            cancelText = LanguageManager.text(this, "關閉", "Close")
+        )
     }
 
     private fun showItemDetailsDialog(record: VideoDownloadRecord) {
@@ -726,11 +767,13 @@ class DownloadsActivity : LocalizedActivity() {
                 append("狀態：${LanguageManager.downloadMessage(this@DownloadsActivity, record.message)}")
             }
         }.trim()
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle(LanguageManager.text(this, "影片詳情", "Video Details"))
             .setMessage(message)
             .setPositiveButton(LanguageManager.text(this, "確定", "OK"), null)
-            .show()
+            .create()
+        dialog.show()
+        RoseDialogHelper.styleAlertDialog(dialog)
     }
 
     private fun rebuildAllThumbnails() {
@@ -779,23 +822,37 @@ class DownloadsActivity : LocalizedActivity() {
         val isInProgress = record.status == DownloadRepository.STATUS_PENDING ||
             record.status == DownloadRepository.STATUS_DOWNLOADING
         if (isInProgress) {
-            AlertDialog.Builder(this)
-                .setTitle(LanguageManager.text(this, "中止並刪除任務", "Abort & Delete"))
-                .setMessage(LanguageManager.text(this, "將中止目前的錄影／背景封裝／下載任務，並清理相關檔案與紀錄。", "Abort the active recording/packaging/download task and remove its files and record?"))
-                .setPositiveButton(LanguageManager.text(this, "刪除", "Delete")) { _, _ ->
-                    deleteRecordsBatch(listOf(record))
-                }
-                .setNegativeButton(LanguageManager.text(this, "取消", "Cancel"), null)
-                .show()
+            RoseDialogHelper.showConfirm(
+                context = this,
+                title = LanguageManager.text(this, "中止並刪除任務", "Abort & Delete"),
+                message = LanguageManager.text(
+                    this,
+                    "將中止目前的錄影／背景封裝／下載任務，並清理相關檔案與紀錄。",
+                    "Abort the active recording/packaging/download task and remove its files and record?"
+                ),
+                positiveText = LanguageManager.text(this, "刪除", "Delete"),
+                negativeText = LanguageManager.text(this, "取消", "Cancel"),
+                isDestructive = true
+            ) {
+                deleteRecordsBatch(listOf(record))
+            }
             return
         }
         val deleteFile = record.status == DownloadRepository.STATUS_COMPLETED && record.fileUri != null
-        AlertDialog.Builder(this)
-            .setTitle(LanguageManager.text(this, if (deleteFile) "刪除影片" else "刪除紀錄", if (deleteFile) "Delete Video" else "Delete Record"))
-            .setMessage(LanguageManager.text(this, if (deleteFile) "將刪除已下載的影片檔案與紀錄。" else "將移除此下載紀錄。", if (deleteFile) "Delete the video file and its record?" else "Remove this download record?"))
-            .setPositiveButton(LanguageManager.text(this, "刪除", "Delete")) { _, _ -> deleteRecord(record, deleteFile) }
-            .setNegativeButton(LanguageManager.text(this, "取消", "Cancel"), null)
-            .show()
+        RoseDialogHelper.showConfirm(
+            context = this,
+            title = LanguageManager.text(this, if (deleteFile) "刪除影片" else "刪除紀錄", if (deleteFile) "Delete Video" else "Delete Record"),
+            message = LanguageManager.text(
+                this,
+                if (deleteFile) "將刪除已下載的影片檔案與紀錄。" else "將移除此下載紀錄。",
+                if (deleteFile) "Delete the video file and its record?" else "Remove this download record?"
+            ),
+            positiveText = LanguageManager.text(this, "刪除", "Delete"),
+            negativeText = LanguageManager.text(this, "取消", "Cancel"),
+            isDestructive = true
+        ) {
+            deleteRecord(record, deleteFile)
+        }
     }
 
     private fun confirmDeleteSelected() {
@@ -820,14 +877,16 @@ class DownloadsActivity : LocalizedActivity() {
                 "Permanently delete ${targets.size} selected items and their video files?"
             )
         }
-        AlertDialog.Builder(this)
-            .setTitle(LanguageManager.text(this, "批量刪除確認", "Confirm Batch Delete"))
-            .setMessage(msg)
-            .setPositiveButton(LanguageManager.text(this, "刪除", "Delete")) { _, _ ->
-                deleteRecordsBatch(targets)
-            }
-            .setNegativeButton(LanguageManager.text(this, "取消", "Cancel"), null)
-            .show()
+        RoseDialogHelper.showConfirm(
+            context = this,
+            title = LanguageManager.text(this, "批量刪除確認", "Confirm Batch Delete"),
+            message = msg,
+            positiveText = LanguageManager.text(this, "刪除", "Delete"),
+            negativeText = LanguageManager.text(this, "取消", "Cancel"),
+            isDestructive = true
+        ) {
+            deleteRecordsBatch(targets)
+        }
     }
 
     private fun deleteRecordsBatch(targets: List<VideoDownloadRecord>) {
@@ -1613,7 +1672,7 @@ class DownloadsActivity : LocalizedActivity() {
                 delete.visibility = if (cancel.visibility == View.GONE) View.VISIBLE else View.GONE
                 val isSelected = isSelectionMode && selectedIds.contains(record.id)
                 (itemView as? androidx.cardview.widget.CardView)?.setCardBackgroundColor(
-                    if (isSelected) Color.parseColor("#3A1F24") else Color.parseColor("#1E1E1E")
+                    if (isSelected) Color.parseColor("#472638") else Color.parseColor("#251C23")
                 )
                 itemView.setOnClickListener {
                     if (isSelectionMode) onToggleSelect(record)

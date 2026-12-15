@@ -1,778 +1,992 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#121212">
+    android:orientation="vertical"
+    android:background="#1A1419">
 
+    <!-- 固定頂部現代導覽列 -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:padding="20dp">
+        android:layout_height="54dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:background="#221920"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp">
 
-        <!-- Header -->
-        <Button
-            android:id="@+id/btn_playback_history"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="播放紀錄"
-            android:layout_marginBottom="12dp" />
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_back"
+            style="@style/Widget.JAV.ToolbarButton"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:contentDescription="返回"
+            android:text=""
+            app:cornerRadius="12dp"
+            app:icon="@drawable/ic_nav_back"
+            app:iconGravity="textStart"
+            app:iconPadding="0dp"
+            app:iconSize="20dp"
+            app:iconTint="#FFE4EE" />
+
         <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="10dp"
+            android:layout_marginEnd="40dp"
+            android:gravity="center"
+            android:text="設定與隱私"
+            android:textColor="#FFF5F8"
+            android:textSize="17.5sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#382834" />
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="隱私設定"
-            android:textSize="24sp"
-            android:textStyle="bold"
-            android:textColor="#FFFFFF"
-            android:layout_marginBottom="20dp" />
+            android:orientation="vertical"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:paddingTop="14dp"
+            android:paddingBottom="18dp">
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="語言 / Language"
-            android:textSize="18sp"
-            android:textStyle="bold"
-            android:textColor="#FFFFFF"
-            android:layout_marginBottom="10dp" />
+            <!-- 頂部 Hero 快捷：播放紀錄 -->
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_playback_history"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                app:cornerRadius="16dp"
+                app:backgroundTint="#D85A87"
+                android:text="📜 播放紀錄"
+                android:textSize="15sp"
+                android:textStyle="bold"
+                android:textColor="#FFFFFF"
+                android:layout_marginBottom="18dp" />
 
-        <androidx.cardview.widget.CardView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="20dp"
-            android:backgroundTint="#1E1E1E">
-
-            <RadioGroup
-                android:id="@+id/rg_language"
+            <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="12dp">
+                android:text="語言 / Language"
+                android:textSize="13.5sp"
+                android:textStyle="bold"
+                android:textColor="#F48FB1"
+                android:layout_marginBottom="8dp" />
 
-                <RadioButton
-                    android:id="@+id/rb_language_auto"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:padding="8dp"
-                    android:text="跟隨手機語言"
-                    android:textColor="#FFFFFF" />
-
-                <RadioButton
-                    android:id="@+id/rb_language_zh_tw"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:padding="8dp"
-                    android:text="繁體中文"
-                    android:textColor="#FFFFFF" />
-
-                <RadioButton
-                    android:id="@+id/rb_language_en"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:padding="8dp"
-                    android:text="English"
-                    android:textColor="#FFFFFF" />
-            </RadioGroup>
-        </androidx.cardview.widget.CardView>
-
-        <!-- App Lock Section -->
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="應用鎖定"
-            android:textSize="18sp"
-            android:textStyle="bold"
-            android:textColor="#FFFFFF"
-            android:layout_marginTop="10dp"
-            android:layout_marginBottom="10dp" />
-
-        <androidx.cardview.widget.CardView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="20dp"
-            android:backgroundTint="#1E1E1E">
-
-            <LinearLayout
+            <androidx.cardview.widget.CardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="16dp">
+                android:layout_marginBottom="18dp"
+                app:cardBackgroundColor="#251C23"
+                app:cardCornerRadius="16dp"
+                app:cardElevation="2dp">
 
-                <LinearLayout
+                <RadioGroup
+                    android:id="@+id/rg_language"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="啟用生物識別鎖定"
-                        android:textColor="#FFFFFF"
-                        android:textSize="16sp" />
-
-                    <androidx.appcompat.widget.SwitchCompat
-                        android:id="@+id/switch_lock"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content" />
-                </LinearLayout>
-
-                <Button
-                    android:id="@+id/btn_set_pin"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp"
-                    android:backgroundTint="#3700B3"
-                    android:text="設定 PIN 碼 (備用)"
-                    android:textColor="#FFFFFF" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:text="APP 後台關閉或超過 1 小時後需重新驗證"
-                    android:textColor="#888888"
-                    android:textSize="12sp" />
-            </LinearLayout>
-        </androidx.cardview.widget.CardView>
-
-        <!-- Screen Secure Section -->
-        <androidx.cardview.widget.CardView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            app:cardCornerRadius="12dp"
-            app:cardElevation="4dp">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="16dp">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:background="#1A237E"
+                    android:orientation="vertical"
                     android:padding="12dp">
 
-                    <TextView
-                        android:layout_width="0dp"
+                    <RadioButton
+                        android:id="@+id/rb_language_auto"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="🔒 防截圖 / 防投屏"
-                        android:textColor="#FFFFFF"
-                        android:textSize="16sp" />
+                        android:padding="8dp"
+                        android:text="跟隨手機語言"
+                        android:textColor="#FFF5F8"
+                        android:buttonTint="#F48FB1" />
 
-                    <androidx.appcompat.widget.SwitchCompat
-                        android:id="@+id/switch_screen_secure"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content" />
-                </LinearLayout>
+                    <RadioButton
+                        android:id="@+id/rb_language_zh_tw"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:padding="8dp"
+                        android:text="繁體中文"
+                        android:textColor="#FFF5F8"
+                        android:buttonTint="#F48FB1" />
 
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:text="關閉後可截圖、螢幕錄影及遠端投屏。重新開啟 APP 後生效。"
-                    android:textColor="#888888"
-                    android:textSize="12sp" />
-            </LinearLayout>
-        </androidx.cardview.widget.CardView>
+                    <RadioButton
+                        android:id="@+id/rb_language_en"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:padding="8dp"
+                        android:text="English"
+                        android:textColor="#FFF5F8"
+                        android:buttonTint="#F48FB1" />
+                </RadioGroup>
+            </androidx.cardview.widget.CardView>
 
-        <!-- Stripchat Live Bookmark Notifications -->
-        <androidx.cardview.widget.CardView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="20dp"
-            android:backgroundTint="#1E1E1E">
-
-            <LinearLayout
+            <!-- App Lock Section -->
+            <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="16dp">
+                android:text="應用鎖定與安全"
+                android:textSize="13.5sp"
+                android:textStyle="bold"
+                android:textColor="#F48FB1"
+                android:layout_marginBottom="8dp" />
 
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="🔔 Stripchat 書籤開播通知"
-                        android:textColor="#FFFFFF"
-                        android:textSize="16sp" />
-
-                    <androidx.appcompat.widget.SwitchCompat
-                        android:id="@+id/switch_stripchat_live_notify"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content" />
-                </LinearLayout>
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:text="每 15 分鐘於背景檢查書籤內的 Stripchat 主播，由未開播轉為公開直播時發送手機通知（同一主播間隔 8 小時內不重複通知），點擊可直接開啟直播頁。"
-                    android:textColor="#888888"
-                    android:textSize="12sp" />
-            </LinearLayout>
-        </androidx.cardview.widget.CardView>
-
-        <!-- Player Controls Section -->
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="播放器控制"
-            android:textSize="18sp"
-            android:textStyle="bold"
-            android:textColor="#FFFFFF"
-            android:layout_marginTop="10dp"
-            android:layout_marginBottom="10dp" />
-
-        <androidx.cardview.widget.CardView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="20dp"
-            android:backgroundTint="#1E1E1E">
-
-            <LinearLayout
+            <androidx.cardview.widget.CardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="16dp">
+                android:layout_marginBottom="14dp"
+                app:cardBackgroundColor="#251C23"
+                app:cardCornerRadius="16dp"
+                app:cardElevation="2dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical">
+                    android:orientation="vertical"
+                    android:padding="16dp">
 
-                    <TextView
-                        android:layout_width="0dp"
+                    <LinearLayout
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="永遠使用內建播放器"
-                        android:textColor="#FFFFFF"
-                        android:textSize="16sp" />
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical">
 
-                    <androidx.appcompat.widget.SwitchCompat
-                        android:id="@+id/switch_always_internal_player"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content" />
-                </LinearLayout>
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="啟用生物識別鎖定"
+                            android:textColor="#FFF5F8"
+                            android:textSize="15.5sp" />
 
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:layout_marginBottom="16dp"
-                    android:text="開啟後，所有解析出的影片網址都直接使用內建播放器，不再呼叫外部播放器或本機 Proxy。"
-                    android:textColor="#888888"
-                    android:textSize="12sp" />
+                        <androidx.appcompat.widget.SwitchCompat
+                            android:id="@+id/switch_lock"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            app:thumbTint="#F48FB1"
+                            app:trackTint="#5A4052" />
+                    </LinearLayout>
 
-                <TextView
-                    android:id="@+id/tv_press_hold_speed_label"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp"
-                    android:text="長按畫面快轉倍速"
-                    android:textColor="#FFFFFF"
-                    android:textSize="16sp" />
-
-                <EditText
-                    android:id="@+id/et_press_hold_playback_rate"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:inputType="numberDecimal"
-                    android:singleLine="true"
-                    android:hint="預設 3x"
-                    android:textColor="#FFFFFF"
-                    android:textColorHint="#888888"
-                    android:backgroundTint="#3700B3"
-                    android:padding="12dp" />
-
-                <Button
-                    android:id="@+id/btn_save_press_hold_playback_rate"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:backgroundTint="#3700B3"
-                    android:text="儲存長按快轉倍速"
-                    android:textColor="#FFFFFF" />
-
-                <TextView
-                    android:id="@+id/tv_press_hold_speed_help"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:layout_marginBottom="16dp"
-                    android:text="按住影片畫面時暫時加速，放開後恢復原倍率；可設定 1.25x–16x。"
-                    android:textColor="#888888"
-                    android:textSize="12sp" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="快退 / 快進按鈕秒數"
-                    android:textColor="#FFFFFF"
-                    android:textSize="16sp"
-                    android:layout_marginBottom="8dp" />
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical">
-
-                    <EditText
-                        android:id="@+id/et_player_short_seek_seconds"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:inputType="number"
-                        android:maxLength="4"
-                        android:hint="短距離 20 秒"
-                        android:textColor="#FFFFFF"
-                        android:textColorHint="#888888"
-                        android:backgroundTint="#3700B3"
-                        android:padding="12dp" />
-
-                    <EditText
-                        android:id="@+id/et_player_long_seek_seconds"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:layout_marginStart="10dp"
-                        android:inputType="number"
-                        android:maxLength="4"
-                        android:hint="長距離 60 秒"
-                        android:textColor="#FFFFFF"
-                        android:textColorHint="#888888"
-                        android:backgroundTint="#3700B3"
-                        android:padding="12dp" />
-                </LinearLayout>
-
-                <Button
-                    android:id="@+id/btn_save_player_seek_buttons"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:backgroundTint="#3700B3"
-                    android:text="儲存快退 / 快進按鈕"
-                    android:textColor="#FFFFFF" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp"
-                    android:text="播放速度選項"
-                    android:textColor="#FFFFFF"
-                    android:textSize="16sp" />
-
-                <EditText
-                    android:id="@+id/et_playback_speed_options"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:inputType="textNoSuggestions"
-                    android:singleLine="true"
-                    android:hint="0.75,1,1.5,2,3,6,12,16"
-                    android:textColor="#FFFFFF"
-                    android:textColorHint="#888888"
-                    android:backgroundTint="#3700B3"
-                    android:padding="12dp" />
-
-                <Button
-                    android:id="@+id/btn_save_playback_speed_options"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:backgroundTint="#3700B3"
-                    android:text="儲存播放速度選項"
-                    android:textColor="#FFFFFF" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:layout_marginBottom="16dp"
-                    android:text="倍速請用逗號分隔，可設定 0.25x–16x、最多 12 個；1x 會自動保留。"
-                    android:textColor="#888888"
-                    android:textSize="12sp" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="雙擊左/右側快退快進秒數"
-                    android:textColor="#FFFFFF"
-                    android:textSize="16sp"
-                    android:layout_marginBottom="8dp" />
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical">
-
-                    <EditText
-                        android:id="@+id/et_double_tap_seek_seconds"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:inputType="number"
-                        android:maxLength="3"
-                        android:hint="30"
-                        android:textColor="#FFFFFF"
-                        android:textColorHint="#888888"
-                        android:backgroundTint="#3700B3"
-                        android:padding="12dp" />
-
-                    <Button
-                        android:id="@+id/btn_save_double_tap_seek_seconds"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="10dp"
-                        android:backgroundTint="#3700B3"
-                        android:text="儲存"
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_set_pin"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginTop="14dp"
+                        app:cornerRadius="12dp"
+                        app:backgroundTint="#C94F7C"
+                        android:text="設定 PIN 碼 (備用)"
                         android:textColor="#FFFFFF" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="APP 後台關閉或超過 1 小時後需重新驗證"
+                        android:textColor="#B095A2"
+                        android:textSize="12sp" />
                 </LinearLayout>
+            </androidx.cardview.widget.CardView>
 
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:text="可設定 5-300 秒。雙擊左側倒退，雙擊右側前進；中間區域保留給顯示/隱藏控制列。"
-                    android:textColor="#888888"
-                    android:textSize="12sp" />
-            </LinearLayout>
-        </androidx.cardview.widget.CardView>
-
-        <!-- App Icon Section -->
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="應用外觀"
-            android:textSize="18sp"
-            android:textStyle="bold"
-            android:textColor="#FFFFFF"
-            android:layout_marginTop="10dp"
-            android:layout_marginBottom="10dp" />
-
-        <androidx.cardview.widget.CardView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="20dp"
-            android:backgroundTint="#1E1E1E">
-
-            <RadioGroup
-                android:id="@+id/radio_group_icon"
+            <!-- Screen Secure Section -->
+            <androidx.cardview.widget.CardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="16dp">
+                android:layout_marginBottom="18dp"
+                app:cardBackgroundColor="#251C23"
+                app:cardCornerRadius="16dp"
+                app:cardElevation="2dp">
 
-                <RadioButton
-                    android:id="@+id/radio_default"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="🎬 JAV Browser（預設）"
-                    android:textColor="#FFFFFF"
-                    android:textSize="16sp"
-                    android:padding="12dp" />
-
-                <RadioButton
-                    android:id="@+id/radio_calculator"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="🔢 Calculator（計算機）"
-                    android:textColor="#FFFFFF"
-                    android:textSize="16sp"
-                    android:padding="12dp" />
-
-                <RadioButton
-                    android:id="@+id/radio_notes"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="📝 Notes（記事本）"
-                    android:textColor="#FFFFFF"
-                    android:textSize="16sp"
-                    android:padding="12dp" />
-
-                <RadioButton
-                    android:id="@+id/radio_file"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="📁 File Manager（檔案管理）"
-                    android:textColor="#FFFFFF"
-                    android:textSize="16sp"
-                    android:padding="12dp" />
-            </RadioGroup>
-        </androidx.cardview.widget.CardView>
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="⚠️ 更換圖標後，舊圖標會從桌面消失，新圖標會出現\n⚠️ 部分啟動器可能需要重啟才能看到變化"
-            android:textColor="#FF9800"
-            android:textSize="12sp"
-            android:layout_marginBottom="20dp" />
-
-        <!-- Ad Filter Rules Section -->
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="廣告過濾規則"
-            android:textSize="18sp"
-            android:textStyle="bold"
-            android:textColor="#FFFFFF"
-            android:layout_marginTop="10dp"
-            android:layout_marginBottom="10dp" />
-
-        <androidx.cardview.widget.CardView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="20dp"
-            android:backgroundTint="#1E1E1E">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="16dp">
-
-                <!-- Cloud URL Input -->
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="雲端規則網址"
-                    android:textColor="#FFFFFF"
-                    android:textSize="14sp"
-                    android:layout_marginBottom="8dp" />
-
-                <EditText
-                    android:id="@+id/et_cloud_url"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:hint="輸入 GitHub 規則文件網址"
-                    android:textColor="#FFFFFF"
-                    android:textColorHint="#888888"
-                    android:backgroundTint="#3700B3"
-                    android:padding="12dp"
-                    android:layout_marginBottom="12dp" />
-
-                <Button
-                    android:id="@+id/btn_update_from_cloud"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:backgroundTint="#3700B3"
-                    android:text="從雲端更新規則"
-                    android:textColor="#FFFFFF"
-                    android:layout_marginBottom="16dp" />
-
-                <!-- Rules Stats -->
-                <TextView
-                    android:id="@+id/tv_rules_status"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="載入中..."
-                    android:textColor="#BBBBBB"
-                    android:textSize="12sp"
-                    android:layout_marginBottom="12dp" />
-
-                <!-- Export/Import Buttons -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal">
+                    android:orientation="vertical"
+                    android:padding="16dp">
 
-                    <Button
-                        android:id="@+id/btn_export_rules"
-                        android:layout_width="0dp"
+                    <LinearLayout
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical"
+                        android:background="#3A2332"
+                        android:padding="12dp">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="🔒 防截圖 / 防投屏"
+                            android:textColor="#FFF5F8"
+                            android:textSize="15.5sp" />
+
+                        <androidx.appcompat.widget.SwitchCompat
+                            android:id="@+id/switch_screen_secure"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            app:thumbTint="#F48FB1"
+                            app:trackTint="#6E4259" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="關閉後可截圖、螢幕錄影及遠端投屏。重新開啟 APP 後生效。"
+                        android:textColor="#B095A2"
+                        android:textSize="12sp" />
+                </LinearLayout>
+            </androidx.cardview.widget.CardView>
+
+            <!-- Stripchat Section -->
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Stripchat 直播與監錄"
+                android:textSize="13.5sp"
+                android:textStyle="bold"
+                android:textColor="#F48FB1"
+                android:layout_marginBottom="8dp" />
+
+            <androidx.cardview.widget.CardView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="14dp"
+                app:cardBackgroundColor="#251C23"
+                app:cardCornerRadius="16dp"
+                app:cardElevation="2dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="🔔 書籤開播通知"
+                            android:textColor="#FFF5F8"
+                            android:textSize="15.5sp" />
+
+                        <androidx.appcompat.widget.SwitchCompat
+                            android:id="@+id/switch_stripchat_live_notify"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            app:thumbTint="#F48FB1"
+                            app:trackTint="#5A4052" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="每 15 分鐘於背景檢查書籤內的 Stripchat 主播，由未開播轉為公開直播時發送手機通知（同一主播間隔 8 小時內不重複通知），點擊可直接開啟直播頁。"
+                        android:textColor="#B095A2"
+                        android:textSize="12sp" />
+                </LinearLayout>
+            </androidx.cardview.widget.CardView>
+
+            <androidx.cardview.widget.CardView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="18dp"
+                app:cardBackgroundColor="#251C23"
+                app:cardCornerRadius="16dp"
+                app:cardElevation="2dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="📺 多畫面監看上限"
+                        android:textColor="#FFF5F8"
+                        android:textSize="15.5sp" />
+
+                    <RadioGroup
+                        android:id="@+id/rg_stripchat_multi_slots"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="vertical">
+
+                        <RadioButton
+                            android:id="@+id/rb_stripchat_slots_4"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="4 格（2×2 · 預設穩定）"
+                            android:textColor="#F5DCE6"
+                            android:textSize="14sp"
+                            android:buttonTint="#F48FB1" />
+
+                        <RadioButton
+                            android:id="@+id/rb_stripchat_slots_6"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="6 格（3×2 · 進階多工）"
+                            android:textColor="#F5DCE6"
+                            android:textSize="14sp"
+                            android:buttonTint="#F48FB1" />
+
+                        <RadioButton
+                            android:id="@+id/rb_stripchat_slots_9"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="9 宮格（3×3 · 旗艦機適用）"
+                            android:textColor="#F5DCE6"
+                            android:textSize="14sp"
+                            android:buttonTint="#F48FB1" />
+                    </RadioGroup>
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="同時錄影上限會跟著此設定同步調整；6～9 路會明顯提高記憶體、網路頻寬與機身發熱，中階手機建議維持 4 格。"
+                        android:textColor="#B095A2"
+                        android:textSize="12sp" />
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginTop="12dp"
+                        android:layout_marginBottom="12dp"
+                        android:background="#3D2C39" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="多畫面畫質鎖定"
+                        android:textColor="#FFF5F8"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <RadioGroup
+                        android:id="@+id/rg_stripchat_quality_mode"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:orientation="vertical">
+
+                        <RadioButton
+                            android:id="@+id/rb_stripchat_quality_highest"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="鎖定單一最高畫質（1080p 優先 · 預設）"
+                            android:textColor="#F5DCE6"
+                            android:textSize="14sp"
+                            android:buttonTint="#F48FB1" />
+
+                        <RadioButton
+                            android:id="@+id/rb_stripchat_quality_720p"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="鎖定單一 720p（省流量 · 6～9 格流暢）"
+                            android:textColor="#F5DCE6"
+                            android:textSize="14sp"
+                            android:buttonTint="#F48FB1" />
+
+                        <RadioButton
+                            android:id="@+id/rb_stripchat_quality_auto"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="自適應畫質（依畫面大小動態切換）"
+                            android:textColor="#F5DCE6"
+                            android:textSize="14sp"
+                            android:buttonTint="#F48FB1" />
+                    </RadioGroup>
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="鎖定單一畫質後，無論小格或放大皆固定走同一條串流，小格也能直錄 1080p，且放大／縮小不會因中途切解析度造成錄影異常。"
+                        android:textColor="#B095A2"
+                        android:textSize="12sp" />
+                </LinearLayout>
+            </androidx.cardview.widget.CardView>
+
+            <!-- Player Controls Section -->
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="播放器控制"
+                android:textSize="13.5sp"
+                android:textStyle="bold"
+                android:textColor="#F48FB1"
+                android:layout_marginBottom="8dp" />
+
+            <androidx.cardview.widget.CardView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="18dp"
+                app:cardBackgroundColor="#251C23"
+                app:cardCornerRadius="16dp"
+                app:cardElevation="2dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="永遠使用內建播放器"
+                            android:textColor="#FFF5F8"
+                            android:textSize="15.5sp" />
+
+                        <androidx.appcompat.widget.SwitchCompat
+                            android:id="@+id/switch_always_internal_player"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            app:thumbTint="#F48FB1"
+                            app:trackTint="#5A4052" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:layout_marginBottom="16dp"
+                        android:text="開啟後，所有解析出的影片網址都直接使用內建播放器，不再呼叫外部播放器或本機 Proxy。"
+                        android:textColor="#B095A2"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/tv_press_hold_speed_label"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="長按畫面快轉倍速"
+                        android:textColor="#FFF5F8"
+                        android:textSize="15.5sp" />
+
+                    <EditText
+                        android:id="@+id/et_press_hold_playback_rate"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:inputType="numberDecimal"
+                        android:singleLine="true"
+                        android:hint="預設 3x"
+                        android:textColor="#FFF5F8"
+                        android:textColorHint="#9F8691"
+                        android:backgroundTint="#F48FB1"
+                        android:padding="12dp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_save_press_hold_playback_rate"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginTop="8dp"
+                        app:cornerRadius="12dp"
+                        app:backgroundTint="#C94F7C"
+                        android:text="儲存長按快轉倍速"
+                        android:textColor="#FFFFFF" />
+
+                    <TextView
+                        android:id="@+id/tv_press_hold_speed_help"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:layout_marginBottom="16dp"
+                        android:text="按住影片畫面時暫時加速，放開後恢復原倍率；可設定 1.25x–16x。"
+                        android:textColor="#B095A2"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="快退 / 快進按鈕秒數"
+                        android:textColor="#FFF5F8"
+                        android:textSize="15.5sp"
+                        android:layout_marginBottom="8dp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical">
+
+                        <EditText
+                            android:id="@+id/et_player_short_seek_seconds"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:inputType="number"
+                            android:maxLength="4"
+                            android:hint="短距離 20 秒"
+                            android:textColor="#FFF5F8"
+                            android:textColorHint="#9F8691"
+                            android:backgroundTint="#F48FB1"
+                            android:padding="12dp" />
+
+                        <EditText
+                            android:id="@+id/et_player_long_seek_seconds"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:layout_marginStart="10dp"
+                            android:inputType="number"
+                            android:maxLength="4"
+                            android:hint="長距離 60 秒"
+                            android:textColor="#FFF5F8"
+                            android:textColorHint="#9F8691"
+                            android:backgroundTint="#F48FB1"
+                            android:padding="12dp" />
+                    </LinearLayout>
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_save_player_seek_buttons"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginTop="8dp"
+                        app:cornerRadius="12dp"
+                        app:backgroundTint="#C94F7C"
+                        android:text="儲存快退 / 快進按鈕"
+                        android:textColor="#FFFFFF" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="16dp"
+                        android:text="播放速度選項"
+                        android:textColor="#FFF5F8"
+                        android:textSize="15.5sp" />
+
+                    <EditText
+                        android:id="@+id/et_playback_speed_options"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:inputType="textNoSuggestions"
+                        android:singleLine="true"
+                        android:hint="0.75,1,1.5,2,3,6,12,16"
+                        android:textColor="#FFF5F8"
+                        android:textColorHint="#9F8691"
+                        android:backgroundTint="#F48FB1"
+                        android:padding="12dp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_save_playback_speed_options"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginTop="8dp"
+                        app:cornerRadius="12dp"
+                        app:backgroundTint="#C94F7C"
+                        android:text="儲存播放速度選項"
+                        android:textColor="#FFFFFF" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:layout_marginBottom="16dp"
+                        android:text="倍速請用逗號分隔，可設定 0.25x–16x、最多 12 個；1x 會自動保留。"
+                        android:textColor="#B095A2"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="雙擊左/右側快退快進秒數"
+                        android:textColor="#FFF5F8"
+                        android:textSize="15.5sp"
+                        android:layout_marginBottom="8dp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical">
+
+                        <EditText
+                            android:id="@+id/et_double_tap_seek_seconds"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:inputType="number"
+                            android:maxLength="3"
+                            android:hint="30"
+                            android:textColor="#FFF5F8"
+                            android:textColorHint="#9F8691"
+                            android:backgroundTint="#F48FB1"
+                            android:padding="12dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btn_save_double_tap_seek_seconds"
+                            android:layout_width="wrap_content"
+                            android:layout_height="44dp"
+                            android:layout_marginStart="10dp"
+                            app:cornerRadius="12dp"
+                            app:backgroundTint="#C94F7C"
+                            android:text="儲存"
+                            android:textColor="#FFFFFF" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="可設定 5-300 秒。雙擊左側倒退，雙擊右側前進；中間區域保留給顯示/隱藏控制列。"
+                        android:textColor="#B095A2"
+                        android:textSize="12sp" />
+                </LinearLayout>
+            </androidx.cardview.widget.CardView>
+
+            <!-- App Icon Section -->
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="應用外觀與偽裝圖示"
+                android:textSize="13.5sp"
+                android:textStyle="bold"
+                android:textColor="#F48FB1"
+                android:layout_marginBottom="8dp" />
+
+            <androidx.cardview.widget.CardView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="10dp"
+                app:cardBackgroundColor="#251C23"
+                app:cardCornerRadius="16dp"
+                app:cardElevation="2dp">
+
+                <RadioGroup
+                    android:id="@+id/radio_group_icon"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="14dp">
+
+                    <RadioButton
+                        android:id="@+id/radio_default"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="🎬 JAV Browser（預設）"
+                        android:textColor="#FFF5F8"
+                        android:textSize="15.5sp"
+                        android:buttonTint="#F48FB1"
+                        android:padding="10dp" />
+
+                    <RadioButton
+                        android:id="@+id/radio_calculator"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="🔢 Calculator（計算機）"
+                        android:textColor="#FFF5F8"
+                        android:textSize="15.5sp"
+                        android:buttonTint="#F48FB1"
+                        android:padding="10dp" />
+
+                    <RadioButton
+                        android:id="@+id/radio_notes"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="📝 Notes（記事本）"
+                        android:textColor="#FFF5F8"
+                        android:textSize="15.5sp"
+                        android:buttonTint="#F48FB1"
+                        android:padding="10dp" />
+
+                    <RadioButton
+                        android:id="@+id/radio_file"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="📁 File Manager（檔案管理）"
+                        android:textColor="#FFF5F8"
+                        android:textSize="15.5sp"
+                        android:buttonTint="#F48FB1"
+                        android:padding="10dp" />
+                </RadioGroup>
+            </androidx.cardview.widget.CardView>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="⚠️ 更換圖標後，舊圖標會從桌面消失，新圖標會出現\n⚠️ 部分啟動器可能需要重啟才能看到變化"
+                android:textColor="#FFAB91"
+                android:textSize="12sp"
+                android:layout_marginBottom="18dp" />
+
+            <!-- Ad Filter Rules Section -->
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="廣告過濾規則"
+                android:textSize="13.5sp"
+                android:textStyle="bold"
+                android:textColor="#F48FB1"
+                android:layout_marginBottom="8dp" />
+
+            <androidx.cardview.widget.CardView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="18dp"
+                app:cardBackgroundColor="#251C23"
+                app:cardCornerRadius="16dp"
+                app:cardElevation="2dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <!-- Cloud URL Input -->
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="雲端規則網址"
+                        android:textColor="#FFF5F8"
+                        android:textSize="14sp"
+                        android:layout_marginBottom="8dp" />
+
+                    <EditText
+                        android:id="@+id/et_cloud_url"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:hint="輸入 GitHub 規則文件網址"
+                        android:textColor="#FFF5F8"
+                        android:textColorHint="#9F8691"
+                        android:backgroundTint="#F48FB1"
+                        android:padding="12dp"
+                        android:layout_marginBottom="12dp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_update_from_cloud"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        app:cornerRadius="12dp"
+                        app:backgroundTint="#C94F7C"
+                        android:text="從雲端更新規則"
+                        android:textColor="#FFFFFF"
+                        android:layout_marginBottom="14dp" />
+
+                    <!-- Rules Stats -->
+                    <TextView
+                        android:id="@+id/tv_rules_status"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="載入中..."
+                        android:textColor="#D7BFC9"
+                        android:textSize="12sp"
+                        android:layout_marginBottom="12dp" />
+
+                    <!-- Export/Import Buttons -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btn_export_rules"
+                            android:layout_width="0dp"
+                            android:layout_height="42dp"
+                            android:layout_weight="1"
+                            app:cornerRadius="12dp"
+                            app:backgroundTint="#B56594"
+                            android:text="導出規則"
+                            android:textColor="#FFFFFF"
+                            android:layout_marginEnd="8dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btn_import_rules"
+                            android:layout_width="0dp"
+                            android:layout_height="42dp"
+                            android:layout_weight="1"
+                            app:cornerRadius="12dp"
+                            app:backgroundTint="#5FA896"
+                            android:text="導入規則"
+                            android:textColor="#FFFFFF" />
+                    </LinearLayout>
+                </LinearLayout>
+            </androidx.cardview.widget.CardView>
+
+            <!-- Favorites Backup Section -->
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="書籤備份"
+                android:textSize="13.5sp"
+                android:textStyle="bold"
+                android:textColor="#F48FB1"
+                android:layout_marginBottom="8dp" />
+
+            <androidx.cardview.widget.CardView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="18dp"
+                app:cardBackgroundColor="#251C23"
+                app:cardCornerRadius="16dp"
+                app:cardElevation="2dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:padding="16dp">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_import_favorites"
+                        android:layout_width="0dp"
+                        android:layout_height="44dp"
                         android:layout_weight="1"
-                        android:backgroundTint="#2196F3"
-                        android:text="導出規則"
+                        app:cornerRadius="12dp"
+                        app:backgroundTint="#5FA896"
+                        android:text="📥 匯入書籤"
                         android:textColor="#FFFFFF"
                         android:layout_marginEnd="8dp" />
 
-                    <Button
-                        android:id="@+id/btn_import_rules"
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_export_favorites"
                         android:layout_width="0dp"
-                        android:layout_height="wrap_content"
+                        android:layout_height="44dp"
                         android:layout_weight="1"
-                        android:backgroundTint="#4CAF50"
-                        android:text="導入規則"
+                        app:cornerRadius="12dp"
+                        app:backgroundTint="#B56594"
+                        android:text="📤 匯出書籤"
                         android:textColor="#FFFFFF" />
+
                 </LinearLayout>
-            </LinearLayout>
-        </androidx.cardview.widget.CardView>
+            </androidx.cardview.widget.CardView>
 
-        <!-- Favorites Backup Section -->
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="書籤備份"
-            android:textSize="18sp"
-            android:textStyle="bold"
-            android:textColor="#FFFFFF"
-            android:layout_marginTop="10dp"
-            android:layout_marginBottom="10dp" />
-
-        <androidx.cardview.widget.CardView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="20dp"
-            android:backgroundTint="#1E1E1E">
-
-            <LinearLayout
+            <!-- JavDB Auto-Tagging Section -->
+            <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:padding="16dp">
+                android:text="書籤自動分類（JavDB）"
+                android:textSize="13.5sp"
+                android:textStyle="bold"
+                android:textColor="#F48FB1"
+                android:layout_marginBottom="8dp" />
 
-                <Button
-                    android:id="@+id/btn_import_favorites"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:backgroundTint="#4CAF50"
-                    android:text="📥 匯入書籤"
-                    android:textColor="#FFFFFF"
-                    android:layout_marginEnd="8dp" />
-
-                <Button
-                    android:id="@+id/btn_export_favorites"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:backgroundTint="#2196F3"
-                    android:text="📤 匯出書籤"
-                    android:textColor="#FFFFFF" />
-
-            </LinearLayout>
-        </androidx.cardview.widget.CardView>
-
-        <!-- JavDB Auto-Tagging Section -->
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="書籤自動分類（JavDB）"
-            android:textSize="18sp"
-            android:textStyle="bold"
-            android:textColor="#FFFFFF"
-            android:layout_marginTop="10dp"
-            android:layout_marginBottom="10dp" />
-
-        <androidx.cardview.widget.CardView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="20dp"
-            android:backgroundTint="#1E1E1E">
-
-            <LinearLayout
+            <androidx.cardview.widget.CardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="16dp">
+                android:layout_marginBottom="18dp"
+                app:cardBackgroundColor="#251C23"
+                app:cardCornerRadius="16dp"
+                app:cardElevation="2dp">
 
-                <TextView
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Scrape.do API Token"
-                    android:textColor="#FFFFFF"
-                    android:textSize="14sp"
-                    android:layout_marginBottom="8dp" />
+                    android:orientation="vertical"
+                    android:padding="16dp">
 
-                <EditText
-                    android:id="@+id/et_scrapedo_token"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:hint="貼上你的 Scrape.do Token"
-                    android:textColor="#FFFFFF"
-                    android:textColorHint="#888888"
-                    android:backgroundTint="#3700B3"
-                    android:padding="12dp"
-                    android:inputType="textVisiblePassword"
-                    android:layout_marginBottom="12dp" />
-
-                <Button
-                    android:id="@+id/btn_save_scrapedo_token"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:backgroundTint="#3700B3"
-                    android:text="儲存 Token"
-                    android:textColor="#FFFFFF"
-                    android:layout_marginBottom="16dp" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="查詢方式"
-                    android:textColor="#FFFFFF"
-                    android:textSize="14sp"
-                    android:layout_marginBottom="8dp" />
-
-                <RadioGroup
-                    android:id="@+id/rg_enrich_method"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginBottom="12dp">
-
-                    <RadioButton
-                        android:id="@+id/rb_method_scrapedo"
-                        android:layout_width="wrap_content"
+                    <TextView
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="Scrape.do API（付費，需 Token）"
-                        android:textColor="#FFFFFF"
-                        android:buttonTint="#BB86FC" />
+                        android:text="Scrape.do API Token"
+                        android:textColor="#FFF5F8"
+                        android:textSize="14sp"
+                        android:layout_marginBottom="8dp" />
 
-                    <RadioButton
-                        android:id="@+id/rb_method_webview"
-                        android:layout_width="wrap_content"
+                    <EditText
+                        android:id="@+id/et_scrapedo_token"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="WebView（免費，較慢）"
+                        android:hint="貼上你的 Scrape.do Token"
+                        android:textColor="#FFF5F8"
+                        android:textColorHint="#9F8691"
+                        android:backgroundTint="#F48FB1"
+                        android:padding="12dp"
+                        android:inputType="textVisiblePassword"
+                        android:layout_marginBottom="12dp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_save_scrapedo_token"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        app:cornerRadius="12dp"
+                        app:backgroundTint="#C94F7C"
+                        android:text="儲存 Token"
                         android:textColor="#FFFFFF"
-                        android:buttonTint="#BB86FC" />
+                        android:layout_marginBottom="16dp" />
 
-                </RadioGroup>
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="查詢方式"
+                        android:textColor="#FFF5F8"
+                        android:textSize="14sp"
+                        android:layout_marginBottom="8dp" />
 
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="加入書籤時，APP 會自動用番號查詢 JavDB，填入女優、片商、類別等標籤。每人請自行申請 Token 以避免額度共用。"
-                    android:textColor="#888888"
-                    android:textSize="11sp" />
+                    <RadioGroup
+                        android:id="@+id/rg_enrich_method"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="12dp">
 
-            </LinearLayout>
-        </androidx.cardview.widget.CardView>
+                        <RadioButton
+                            android:id="@+id/rb_method_scrapedo"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Scrape.do API（付費，需 Token）"
+                            android:textColor="#FFF5F8"
+                            android:buttonTint="#F48FB1" />
 
-        <!-- Back Button -->
-        <TextView
-            android:id="@+id/tv_telemetry_notice"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="20dp"
-            android:text="使用統計與閃退回報已啟用。此版本使用 Firebase 收集啟動、功能使用、播放與下載結果、裝置資訊及錯誤診斷；不傳送瀏覽網址、搜尋詞、影片名稱或播放紀錄。"
-            android:textColor="#AAAAAA"
-            android:textSize="13sp" />
-        <Button
-            android:id="@+id/btn_back"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="返回"
-            android:backgroundTint="#BB86FC"
-            android:textColor="#000000" />
+                        <RadioButton
+                            android:id="@+id/rb_method_webview"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="WebView（免費，較慢）"
+                            android:textColor="#FFF5F8"
+                            android:buttonTint="#F48FB1" />
 
-        <include layout="@layout/include_footer" />
+                    </RadioGroup>
 
-    </LinearLayout>
-</ScrollView>
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="加入書籤時，APP 會自動用番號查詢 JavDB，填入女優、片商、類別等標籤。每人請自行申請 Token 以避免額度共用。"
+                        android:textColor="#B095A2"
+                        android:textSize="11sp" />
+
+                </LinearLayout>
+            </androidx.cardview.widget.CardView>
+
+            <TextView
+                android:id="@+id/tv_telemetry_notice"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="14dp"
+                android:text="使用統計與閃退回報已啟用。此版本使用 Firebase 收集啟動、功能使用、播放與下載結果、裝置資訊及錯誤診斷；不傳送瀏覽網址、搜尋詞、影片名稱或播放紀錄。"
+                android:textColor="#B095A2"
+                android:textSize="12sp" />
+
+            <include layout="@layout/include_footer" />
+
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

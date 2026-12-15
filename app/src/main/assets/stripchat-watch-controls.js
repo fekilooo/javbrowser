@@ -14,9 +14,9 @@
         button.id = id;
         button.type = 'button';
         button.style.cssText = 'position:fixed;right:12px;top:' + top + 'px;z-index:2147483647;' +
-            'border:1px solid rgba(255,255,255,.5);border-radius:18px;padding:8px 13px;' +
-            'font:700 13px sans-serif;color:#fff;background:rgba(20,20,20,.94);' +
-            'box-shadow:0 2px 8px rgba(0,0,0,.45);pointer-events:auto;';
+            'border:1px solid rgba(244,143,177,.48);border-radius:999px;padding:8px 14px;' +
+            'font:700 13px sans-serif;color:#FFF5F8;background:rgba(37,28,35,.92);' +
+            'backdrop-filter:blur(8px);box-shadow:0 3px 12px rgba(0,0,0,.45);pointer-events:auto;';
         button.onclick = function (event) {
             event.preventDefault(); event.stopPropagation();
             try { click(); } catch (_) {}
@@ -49,14 +49,20 @@
             Android.enterStripchatPrivacyMode();
         });
         privacy.textContent = '◼ 隱私';
+        privacy.style.color = '#F8BBD0';
         var active = false, recording = false;
         try {
             active = Android.isStripchatWatchSessionActive(location.href);
             recording = Android.isStripchatStreamRecording() || Android.isStripchatRecording();
             watch.textContent = Android.getStripchatWatchStateLabel(location.href);
         } catch (_) { watch.textContent = active ? '◌ 正在確認直播狀態' : '◎ 監錄'; }
-        watch.style.background = active
-            ? (recording ? 'rgba(145,18,34,.94)' : 'rgba(176,108,0,.94)') : 'rgba(20,20,20,.94)';
+        if (active) {
+            watch.style.background = recording ? 'rgba(216,74,103,.94)' : 'rgba(204,118,72,.92)';
+            watch.style.borderColor = recording ? 'rgba(255,198,212,.68)' : 'rgba(255,214,186,.65)';
+        } else {
+            watch.style.background = 'rgba(37,28,35,.92)';
+            watch.style.borderColor = 'rgba(244,143,177,.48)';
+        }
         var display = panelOpen ? 'none' : 'block';
         watch.style.setProperty('display', display, 'important');
         privacy.style.setProperty('display', display, 'important');

@@ -52,14 +52,14 @@ class MainActivity : LocalizedActivity() {
     }
     private lateinit var adFilterRules: AdFilterRules
     private lateinit var domainConfig: DomainConfig
-    private lateinit var btnPlay: Button
-    private lateinit var btnHome: Button
-    private lateinit var btnAddFavorite: Button
-    private lateinit var btnViewFavorites: Button
-    private lateinit var btnSettings: Button
-    private lateinit var btnDownloads: Button
-    private lateinit var btnCrossSiteSearch: Button
-    private lateinit var btnCopyPageUrl: Button
+    private lateinit var btnPlay: com.google.android.material.button.MaterialButton
+    private lateinit var btnHome: com.google.android.material.button.MaterialButton
+    private lateinit var btnAddFavorite: com.google.android.material.button.MaterialButton
+    private lateinit var btnViewFavorites: com.google.android.material.button.MaterialButton
+    private lateinit var btnSettings: com.google.android.material.button.MaterialButton
+    private lateinit var btnDownloads: com.google.android.material.button.MaterialButton
+    private lateinit var btnCrossSiteSearch: com.google.android.material.button.MaterialButton
+    private lateinit var btnCopyPageUrl: com.google.android.material.button.MaterialButton
     private lateinit var progressBar: android.widget.ProgressBar
     private lateinit var favoritesManager: FavoritesManager
     private lateinit var privacySettings: PrivacySettings
@@ -70,6 +70,35 @@ class MainActivity : LocalizedActivity() {
     private val javrateAdLayoutHook by lazy { assets.open("javrate-ad-layout.js").bufferedReader(Charsets.UTF_8).use { it.readText() } }
     private var supjavSelectionGeneration = 0L
 
+    private fun setHomeButtonVisual(isClose: Boolean) {
+        btnHome.text = ""
+        btnHome.setIconResource(if (isClose) R.drawable.ic_nav_close else R.drawable.ic_nav_home)
+        btnHome.iconTint = android.content.res.ColorStateList.valueOf(
+            android.graphics.Color.parseColor(if (isClose) "#F8BBD0" else "#FFE4EE")
+        )
+    }
+
+    private fun setFavoriteButtonVisual(isFavorited: Boolean) {
+        btnAddFavorite.text = ""
+        btnAddFavorite.setIconResource(
+            if (isFavorited) R.drawable.ic_nav_heart_filled else R.drawable.ic_nav_heart_outline
+        )
+        btnAddFavorite.iconTint = android.content.res.ColorStateList.valueOf(
+            android.graphics.Color.parseColor(if (isFavorited) "#FF6B9D" else "#FFE4EE")
+        )
+    }
+
+    private fun setPlayButtonPlayIcon() {
+        btnPlay.text = ""
+        btnPlay.setIconResource(R.drawable.ic_nav_play)
+        btnPlay.iconTint = android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)
+    }
+
+    private fun setPlayButtonLabel(label: String) {
+        btnPlay.icon = null
+        btnPlay.text = label
+    }
+
     private fun clearSupjavSource() {
         supjavSelectionGeneration++
         supjavMediaResolver.close()
@@ -78,7 +107,7 @@ class MainActivity : LocalizedActivity() {
         btnPlay.visibility = View.GONE
         btnPlay.contentDescription = null
         btnPlay.isEnabled = true
-        btnPlay.text = "▶"
+        setPlayButtonPlayIcon()
     }
 
     private fun resolveSupjavSource(embed: String, label: String) {
@@ -153,15 +182,14 @@ class MainActivity : LocalizedActivity() {
     private var stripchatRecordingStatusRunnable: Runnable? = null
     private var stripchatRecordingStatusUrl: String = ""
     @Volatile private var stripchatRecordingModelId: Long = 0L
-    private var stripchatOfflineConfirmations = 0
-    private var stripchatLastOfflineConfirmationAt = 0L
+    private val stripchatStopTracker = StripchatStopConfirmationTracker()
+    @Volatile private var stripchatLastAutoStopAtMs = 0L
     @Volatile private var stripchatWatchSessionActive = false
     @Volatile private var stripchatWatchSessionRecording = false
     @Volatile private var stripchatWatchSessionStarting = false
     @Volatile private var stripchatWatchLiveState: Boolean? = null
     @Volatile private var stripchatWatchStatusChecked = false
     @Volatile private var stripchatCurrentViewerCount: Int? = null
-    @Volatile private var stripchatLastStopReason: String = ""
     private val stripchatPlaybackProbeJs by lazy {
         assets.open("stripchat-playback-probe.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
     }
@@ -176,6 +204,8 @@ class MainActivity : LocalizedActivity() {
     private var userLeftApp = false
     // 從銷售排行開啟網頁時，沒有 WebView 上一頁後返回排行頁。
     private var returnToSalesRanking = false
+    // 從 Stripchat 即時熱度榜開啟直播房時，返回直接回到原熱度榜畫面與位置。
+    private var returnToStripchatLiveBoard = false
 
     companion object {
         // 書籤頁設定 URL，MainActivity.onResume 讀取後清空
@@ -186,6 +216,7 @@ class MainActivity : LocalizedActivity() {
         const val EXTRA_URL = "url"
         const val EXTRA_CLEAR_HISTORY = "clear_history"
         const val EXTRA_RETURN_TO_SALES = "return_to_sales_ranking"
+        const val EXTRA_RETURN_TO_LIVE_BOARD = "return_to_stripchat_live_board"
     }
 
     // 接收書籤頁傳來的 URL
@@ -271,6 +302,7 @@ class MainActivity : LocalizedActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         returnToSalesRanking = intent?.getBooleanExtra(EXTRA_RETURN_TO_SALES, false) == true
+        returnToStripchatLiveBoard = intent?.getBooleanExtra(EXTRA_RETURN_TO_LIVE_BOARD, false) == true
         android.util.Log.d("NAV_DEBUG", "onCreate intentUrl=${intent?.getStringExtra("url")} action=${intent?.action}")
         // 開啟 Chrome Remote DevTools（chrome://inspect/#devices）
         WebView.setWebContentsDebuggingEnabled(true)
@@ -381,6 +413,7 @@ class MainActivity : LocalizedActivity() {
         android.util.Log.d("NAV_DEBUG", "onNewIntent intentUrl=${intent?.getStringExtra("url")} action=${intent?.action}")
         setIntent(intent)
         returnToSalesRanking = intent?.getBooleanExtra(EXTRA_RETURN_TO_SALES, false) == true
+        returnToStripchatLiveBoard = intent?.getBooleanExtra(EXTRA_RETURN_TO_LIVE_BOARD, false) == true
         if (::btnHome.isInitialized) updateHomeButtonForNavigationContext()
         handleIncomingIntent(intent)
     }
@@ -472,7 +505,9 @@ class MainActivity : LocalizedActivity() {
         userLeftApp = false
         // Check if lock is needed when returning from background or fresh start
         if (privacySettings.isLockEnabled && !isUnlocked) {
-            if (isFreshStart || privacySettings.shouldLock()) {
+            if (isInternalChildBrowserLaunch(intent) && !privacySettings.shouldLock()) {
+                isUnlocked = true
+            } else if (isFreshStart || privacySettings.shouldLock()) {
                 android.util.Log.d("MAIN", "onResume: 啟動鎖定畫面")
                 val intent = Intent(this, LockActivity::class.java)
                 startActivityForResult(intent, REQUEST_CODE_LOCK)
@@ -481,6 +516,14 @@ class MainActivity : LocalizedActivity() {
         isFreshStart = false
 
         webView.post { refreshHomeClipboard() }
+    }
+
+    private fun isInternalChildBrowserLaunch(targetIntent: Intent?): Boolean {
+        if (targetIntent == null) return false
+        return targetIntent.getBooleanExtra(EXTRA_RETURN_TO_LIVE_BOARD, false) ||
+            targetIntent.getBooleanExtra(EXTRA_RETURN_TO_SALES, false) ||
+            targetIntent.getBooleanExtra(BrowserNavigator.EXTRA_RETURN_TO_SEARCH, false) ||
+            targetIntent.getBooleanExtra(BrowserNavigator.EXTRA_RETURN_TO_HISTORY, false)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -821,8 +864,8 @@ class MainActivity : LocalizedActivity() {
                             'position:sticky!important;top:0!important;z-index:2147483000!important;' +
                             'display:block!important;box-sizing:border-box!important;width:100%!important;' +
                             'max-width:760px!important;margin:0 auto 10px!important;padding:8px!important;' +
-                            'background:rgba(25,25,25,.97)!important;color:#fff!important;' +
-                            'border:1px solid #8b00ff!important;border-radius:0 0 10px 10px!important;' +
+                            'background:rgba(37,28,35,.97)!important;color:#FFF5F8!important;' +
+                            'border:1px solid #D85A87!important;border-radius:0 0 14px 14px!important;' +
                             'box-shadow:0 3px 12px rgba(0,0,0,.35)!important;font:14px sans-serif!important;' +
                         '}' +
                         '#jav-cross-site-search [data-role="head"] {' +
@@ -831,7 +874,7 @@ class MainActivity : LocalizedActivity() {
                         '}' +
                         '#jav-cross-site-search [data-role="toggle"] {' +
                             'width:28px!important;height:26px!important;padding:0!important;border:0!important;' +
-                            'border-radius:6px!important;background:#6a1b9a!important;color:#fff!important;' +
+                            'border-radius:8px!important;background:#D85A87!important;color:#FFF5F8!important;' +
                             'font-size:20px!important;line-height:22px!important;cursor:pointer!important;' +
                         '}' +
                         '#jav-cross-site-search [data-role="grid"] {' +
@@ -839,12 +882,12 @@ class MainActivity : LocalizedActivity() {
                         '}' +
                         '#jav-cross-site-search [data-role="grid"] button {' +
                             'display:block!important;width:100%!important;min-height:34px!important;padding:7px 5px!important;' +
-                            'border:0!important;border-radius:6px!important;background:#bb86fc!important;color:#17121e!important;' +
+                            'border:0!important;border-radius:10px!important;background:#F48FB1!important;color:#2B1420!important;' +
                             'font:700 13px/1.2 sans-serif!important;text-align:center!important;white-space:normal!important;' +
                             'cursor:pointer!important;overflow-wrap:anywhere!important;' +
                         '}' +
                         '#jav-cross-site-search [data-role="grid"] button:active {' +
-                            'background:#cf6fff!important;transform:scale(.99)!important;' +
+                            'background:#D85A87!important;color:#FFF5F8!important;transform:scale(.99)!important;' +
                         '}';
                     (document.head || document.documentElement).appendChild(style);
                     document.body.insertBefore(panel, document.body.firstElementChild || null);
@@ -1299,7 +1342,10 @@ class MainActivity : LocalizedActivity() {
                     stripchatWatchSessionStarting = false
                     stripchatWatchStartRequestedAt = 0L
                     if (stripchatWatchSessionActive) {
-                        startStripchatRecordingStatusMonitor(stripchatWatchSessionUrl)
+                        startStripchatRecordingStatusMonitor(
+                            stripchatWatchSessionUrl,
+                            initialDelayOverrideMs = StripchatBroadcastPolicy.POST_STOP_RESUME_COOLDOWN_MS,
+                        )
                     } else {
                         stopStripchatRecordingStatusMonitor()
                     }
@@ -1342,6 +1388,7 @@ class MainActivity : LocalizedActivity() {
                 stripchatWatchSessionUrl = normalizeStripchatModelUrl(sourceUrl)
                 stripchatWatchSessionModelKey = modelKey
                 stripchatWatchStartRequestedAt = 0L
+                stripchatLastAutoStopAtMs = 0L
                 runOnUiThread {
                     window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     androidx.core.content.ContextCompat.startForegroundService(
@@ -1397,7 +1444,7 @@ class MainActivity : LocalizedActivity() {
                     stripchatWatchSessionStarting = false
                     stripchatWatchStartRequestedAt = 0L
                     notifyStripchatWatchState()
-                    scheduleStripchatRecordingStatusCheck(20_000L)
+                    scheduleStripchatRecordingStatusCheck(StripchatBroadcastPolicy.API_POLL_RETRY_MS)
                 }
             }
 
@@ -1443,7 +1490,7 @@ class MainActivity : LocalizedActivity() {
                     currentPageUrl = url
                     rememberStripchatModelUrl(url)
                     // Stripchat 是 SPA；先清空上一位主播的狀態，再查目前主播。
-                    btnAddFavorite.text = "♡"
+                    setFavoriteButtonVisual(false)
                     updateFavoriteIcon(url)
                     injectStripchatWatchButton(webView, url)
                 }
@@ -1599,6 +1646,26 @@ class MainActivity : LocalizedActivity() {
             fun openSalesRankings() {
                 runOnUiThread {
                     startActivity(Intent(this@MainActivity, SalesRankingActivity::class.java))
+                }
+            }
+            @android.webkit.JavascriptInterface
+            fun openStripchatLiveBoard() {
+                runOnUiThread {
+                    startActivity(Intent(this@MainActivity, StripchatLiveBoardActivity::class.java))
+                }
+            }
+            @android.webkit.JavascriptInterface
+            fun openStripchatLiveBoardFavorites() {
+                runOnUiThread {
+                    startActivity(Intent(this@MainActivity, StripchatLiveBoardActivity::class.java).apply {
+                        putExtra(StripchatLiveBoardActivity.EXTRA_INITIAL_FILTER, "favorited")
+                    })
+                }
+            }
+            @android.webkit.JavascriptInterface
+            fun openDownloads() {
+                runOnUiThread {
+                    startActivity(Intent(this@MainActivity, DownloadsActivity::class.java))
                 }
             }
         }, "Android")
@@ -2218,7 +2285,7 @@ class MainActivity : LocalizedActivity() {
                 if (url != null && isRouVideoUrl(url)) adFilterRules.rememberRouVideoDomain(url)
                 rememberStripchatModelUrl(url)
                 btnPlay.visibility = View.GONE
-                btnPlay.text = "▶"
+                setPlayButtonPlayIcon()
                 clearCrossSiteCode()
                 isOnJavDbVideoPage = false
                 isOnJavTrailersVideoPage = false
@@ -2311,7 +2378,7 @@ class MainActivity : LocalizedActivity() {
                 if (url?.contains("stripchat.com", ignoreCase = true) == true && stripchatModelKey(url) != null) {
                     currentPageUrl = url
                     rememberStripchatModelUrl(url)
-                    btnAddFavorite.text = "♡"
+                    setFavoriteButtonVisual(false)
                     updateFavoriteIcon(url)
                     injectStripchatWatchButton(view, url)
                 }
@@ -3895,11 +3962,11 @@ class MainActivity : LocalizedActivity() {
                     (currentPageUrl.contains("7mmtv", ignoreCase = true) ||
                         currentPageUrl.contains("7tv", ignoreCase = true))) {
                     btnPlay.isEnabled = false
-                    btnPlay.text = "…"
+                    setPlayButtonLabel("…")
                     resolvePlaymogoVideo(url) { resolved ->
                         runOnUiThread {
                             btnPlay.isEnabled = true
-                            btnPlay.text = "▶"
+                            setPlayButtonPlayIcon()
                             if (resolved.isNullOrBlank()) {
                                 Toast.makeText(this, "7MMTV 播放網址解析失敗", Toast.LENGTH_SHORT).show()
                             } else {
@@ -3933,7 +4000,7 @@ class MainActivity : LocalizedActivity() {
             return
         }
 
-        btnPlay.text = "⏳"
+        setPlayButtonLabel("⏳")
         btnPlay.isEnabled = false
         btnAddFavorite.isEnabled = false
 
@@ -4008,7 +4075,7 @@ class MainActivity : LocalizedActivity() {
             runOnUiThread {
                 btnPlay.isEnabled = true
                 btnAddFavorite.isEnabled = true
-                btnPlay.text = "📚 書籤"
+                setPlayButtonLabel("📚 書籤")
                 if (result == null || result == "null") {
                     Toast.makeText(this, "無法取得頁面資料", Toast.LENGTH_SHORT).show()
                     return@runOnUiThread
@@ -4086,7 +4153,7 @@ class MainActivity : LocalizedActivity() {
             return
         }
 
-        btnPlay.text = "⏳"
+        setPlayButtonLabel("⏳")
         btnPlay.isEnabled = false
 
         // 從頁面 DOM 抽取標題 + 封面
@@ -4109,7 +4176,7 @@ class MainActivity : LocalizedActivity() {
         webView.evaluateJavascript(js) { raw ->
             runOnUiThread {
                 btnPlay.isEnabled = true
-                btnPlay.text = "📚 書籤"
+                setPlayButtonLabel("📚 書籤")
                 try {
                     val obj = org.json.JSONObject(raw ?: "{}")
                     val pageTitle = obj.optString("title", "").trim()
@@ -4180,7 +4247,7 @@ class MainActivity : LocalizedActivity() {
         if (existing != null) {
             favoritesManager.removeFavorite(pageUrl)
             Toast.makeText(this, "已從收藏移除", Toast.LENGTH_SHORT).show()
-            btnAddFavorite.text = "♡"
+            setFavoriteButtonVisual(false)
             return
         }
 
@@ -4284,7 +4351,7 @@ class MainActivity : LocalizedActivity() {
 
                     if (!added) {
                         Toast.makeText(this, "已在書籤中", Toast.LENGTH_SHORT).show()
-                        btnAddFavorite.text = "♥"
+                        setFavoriteButtonVisual(true)
                         return@runOnUiThread
                     }
 
@@ -4311,7 +4378,7 @@ class MainActivity : LocalizedActivity() {
                     }
 
                     Toast.makeText(this, "已加入收藏", Toast.LENGTH_SHORT).show()
-                    btnAddFavorite.text = "♥"
+                    setFavoriteButtonVisual(true)
 
                     if (javCode != null) {
                         CrossSiteChecker.checkAll(this, javCode, pageUrl) { found ->
@@ -4348,7 +4415,7 @@ class MainActivity : LocalizedActivity() {
         if (existing != null) {
             favoritesManager.removeFavorite(pageUrl)
             Toast.makeText(this, "已從書籤移除", Toast.LENGTH_SHORT).show()
-            btnAddFavorite.text = "♡"
+            setFavoriteButtonVisual(false)
             return
         }
 
@@ -4396,12 +4463,12 @@ class MainActivity : LocalizedActivity() {
                     )
                     if (!added) {
                         Toast.makeText(this, "已在書籤中", Toast.LENGTH_SHORT).show()
-                        btnAddFavorite.text = "♥"
+                        setFavoriteButtonVisual(true)
                         return@runOnUiThread
                     }
 
                     Toast.makeText(this, "已加入書籤", Toast.LENGTH_SHORT).show()
-                    btnAddFavorite.text = "♥"
+                    setFavoriteButtonVisual(true)
                     if (javCode != null) {
                         CrossSiteChecker.checkAll(this, javCode, pageUrl) { found ->
                             if (found.isNotEmpty()) {
@@ -4471,7 +4538,7 @@ class MainActivity : LocalizedActivity() {
                             favoritesManager.removeFavorite(it.url)
                         }
                         Toast.makeText(this, "已從書籤移除", Toast.LENGTH_SHORT).show()
-                        btnAddFavorite.text = "♡"
+                        setFavoriteButtonVisual(false)
                     } else {
                         webView.evaluateJavascript("""
                             (function() {
@@ -4518,7 +4585,7 @@ class MainActivity : LocalizedActivity() {
                                     ?: JavDbScraper.extractJavCode(title)
                             favoritesManager.addFavorite(title, effectiveUrl, cleanedThumbnailUrl, javCode = javCode)
                             Toast.makeText(this, "已加入書籤", Toast.LENGTH_SHORT).show()
-                            btnAddFavorite.text = "♥"
+                            setFavoriteButtonVisual(true)
 
                             if (javCode != null) {
                                 CrossSiteChecker.checkAll(this, javCode, effectiveUrl) { found ->
@@ -4567,10 +4634,10 @@ class MainActivity : LocalizedActivity() {
                 val favorites = favoritesManager.getFavorites()
                 val currentNormUrl = favoriteComparisonKey(effectiveUrl)
                 val isFavorite = favorites.any { favoriteComparisonKey(it.url) == currentNormUrl }
-                btnAddFavorite.text = if (isFavorite) "♥" else "♡"
+                setFavoriteButtonVisual(isFavorite)
             }
         } else {
-            btnAddFavorite.text = "♡"
+            setFavoriteButtonVisual(false)
         }
     }
 
@@ -4669,18 +4736,18 @@ class MainActivity : LocalizedActivity() {
             // For HLS with referer protection: fetch master m3u8 via proxy to pick highest quality,
             // then pass the best-quality proxy URL to the external player.
             btnPlay.isEnabled = false
-            btnPlay.text = "..."
+            setPlayButtonLabel("...")
             withHealthyProxy { proxy ->
                 val proxyMasterUrl = proxy.buildProxyUrl(url, referer, cookies)
                 runPlaybackPreflight(url, referer, cookies, proxyMasterUrl) { ok, report ->
                     if (!ActivityDialogGuard.canShow(this)) {
                         btnPlay.isEnabled = true
-                        btnPlay.text = "▶"
+                        setPlayButtonPlayIcon()
                         return@runPlaybackPreflight
                     }
                     if (!ok) {
                         btnPlay.isEnabled = true
-                        btnPlay.text = "▶"
+                        setPlayButtonPlayIcon()
                         if (isCloudflareBlocked(report)) {
                             Toast.makeText(
                                 this,
@@ -4698,12 +4765,12 @@ class MainActivity : LocalizedActivity() {
                         if (!ActivityDialogGuard.canShow(this)) {
                             if (!isFinishing && !isDestroyed) {
                                 btnPlay.isEnabled = true
-                                btnPlay.text = "▶"
+                                setPlayButtonPlayIcon()
                             }
                             return@fetchBestQualityUrl
                         }
                         btnPlay.isEnabled = true
-                        btnPlay.text = "▶"
+                        setPlayButtonPlayIcon()
                         // bestUrl is already a proxy URL (rewritten by proxy from the m3u8)
                         launchExternalPlayer(bestUrl)
                     }
@@ -4782,6 +4849,56 @@ class MainActivity : LocalizedActivity() {
 
     private fun recordPlaybackPage(pageUrl: String, title: String) {
         PlaybackHistoryRepository.record(this, pageUrl, title)
+        val stripchatKey = stripchatModelKey(pageUrl)
+        if (stripchatKey != null) {
+            val username = stripchatKey.removePrefix("stripchat:")
+            val cookie = runCatching {
+                android.webkit.CookieManager.getInstance().getCookie("https://stripchat.com/")
+            }.getOrNull().orEmpty()
+            kotlin.concurrent.thread(name = "StripchatHistoryArt") {
+                runCatching {
+                    val snapshot = StripchatStatusApi.fetchSnapshot(
+                        client = stripchatRecordingStatusClient,
+                        username = username,
+                        referer = pageUrl,
+                        cookie = cookie,
+                    )
+                    val user = snapshot?.root?.optJSONObject("user")?.optJSONObject("user")
+                    var cover: String? = null
+                    var displayName = username
+                    if (user != null) {
+                        val rawStatus = user.optString("status").trim()
+                        val isLive = (user.optBoolean("isLive", false) ||
+                            (!user.has("isLive") && user.optBoolean("isOnline", false))) &&
+                            !rawStatus.equals("off", ignoreCase = true) &&
+                            !rawStatus.equals("offline", ignoreCase = true)
+                        val resolvedId = snapshot.modelId.takeIf { it > 0L } ?: user.optLong("id", 0L)
+                        val snapTs = user.optLong("snapshotTimestamp", 0L)
+                        val liveThumb = if (snapTs > 0L && resolvedId > 0L) {
+                            "https://img.doppiocdn.com/thumbs/$snapTs/$resolvedId"
+                        } else ""
+                        val persistentThumb = user.optString("previewUrlThumbBig")
+                            .ifBlank { user.optString("previewUrlThumbSmall") }
+                            .ifBlank { user.optString("previewUrl") }
+                            .ifBlank { user.optString("avatarUrlThumb") }
+                            .ifBlank { user.optString("avatarUrl") }
+                        cover = if (isLive) {
+                            liveThumb.ifBlank { persistentThumb }.ifBlank { null }
+                        } else {
+                            persistentThumb.ifBlank { liveThumb }.ifBlank { null }
+                        }
+                        displayName = user.optString("username").trim().ifBlank { username }
+                    }
+                    PlaybackHistoryRepository.updateArtwork(
+                        applicationContext,
+                        pageUrl,
+                        cover,
+                        "https://stripchat.com/favicon.ico",
+                        listOf(displayName)
+                    )
+                }
+            }
+        }
         webView.evaluateJavascript("""
             (function() {
                 var video = document.querySelector('video[poster]');
@@ -4863,15 +4980,15 @@ class MainActivity : LocalizedActivity() {
                         'right:0',
                         'top:0',
                         'z-index:2147483647',
-                        'background:#050505',
-                        'border-bottom:2px solid #8b00ff',
+                        'background:#1A1419',
+                        'border-bottom:2px solid #D85A87',
                         'box-shadow:0 8px 24px rgba(0,0,0,.55)',
                         'padding:10px',
                         'box-sizing:border-box'
                     ].join(';');
 
                     var bar = document.createElement('div');
-                    bar.style.cssText = 'display:flex;align-items:center;justify-content:space-between;color:#fff;font-size:14px;margin-bottom:8px;';
+                    bar.style.cssText = 'display:flex;align-items:center;justify-content:space-between;color:#FFF5F8;font-size:14px;margin-bottom:8px;';
 
                     var status = document.createElement('div');
                     status.textContent = '內建播放器：載入中';
@@ -4879,7 +4996,7 @@ class MainActivity : LocalizedActivity() {
 
                     var close = document.createElement('button');
                     close.textContent = '關閉';
-                    close.style.cssText = 'background:#8b00ff;color:#fff;border:0;border-radius:6px;padding:8px 12px;font-size:14px;';
+                    close.style.cssText = 'background:#D85A87;color:#FFF5F8;border:1px solid rgba(248,187,208,.45);border-radius:999px;padding:7px 14px;font-size:13px;font-weight:700;';
                     close.onclick = function() {
                         try {
                             if (reusePageVideo && window.__javStopStripchatDirectRecording) {
@@ -4930,14 +5047,14 @@ class MainActivity : LocalizedActivity() {
 
                     var expand = document.createElement('button');
                     expand.textContent = '大視窗';
-                    expand.style.cssText = 'background:#222;color:#fff;border:1px solid #8b00ff;border-radius:6px;padding:8px 12px;font-size:14px;white-space:nowrap;flex-shrink:0;';
+                    expand.style.cssText = 'background:#332631;color:#FFF5F8;border:1px solid #5A4052;border-radius:999px;padding:7px 14px;font-size:13px;white-space:nowrap;flex-shrink:0;';
 
                     var record = document.createElement('button');
                     record.id = 'jav-stripchat-player-watch-button';
-                    record.style.cssText = 'background:rgba(210,25,45,.92);color:#fff;border:0;border-radius:18px;padding:7px 12px;font-size:13px;white-space:nowrap;flex-shrink:0;max-width:128px;overflow:hidden;text-overflow:ellipsis;';
+                    record.style.cssText = 'background:rgba(216,74,103,.92);color:#FFF5F8;border:1px solid rgba(255,198,212,.52);border-radius:999px;padding:7px 12px;font-size:13px;font-weight:700;backdrop-filter:blur(8px);white-space:nowrap;flex-shrink:0;max-width:128px;overflow:hidden;text-overflow:ellipsis;';
                     var privacy = document.createElement('button');
                     privacy.textContent = '◼ 隱私';
-                    privacy.style.cssText = 'background:rgba(10,10,10,.94);color:#fff;border:1px solid #777;border-radius:18px;padding:7px 11px;font-size:13px;white-space:nowrap;flex-shrink:0;';
+                    privacy.style.cssText = 'background:rgba(37,28,35,.88);color:#F8BBD0;border:1px solid rgba(244,143,177,.46);border-radius:999px;padding:7px 11px;font-size:13px;font-weight:700;backdrop-filter:blur(8px);white-space:nowrap;flex-shrink:0;';
                     privacy.onclick = function(e) {
                         e.preventDefault();
                         e.stopPropagation();
@@ -4949,7 +5066,7 @@ class MainActivity : LocalizedActivity() {
                     var chatToggleBtn = document.createElement('button');
                     chatToggleBtn.textContent = '💬';
                     chatToggleBtn.title = '切換聊天顯示';
-                    chatToggleBtn.style.cssText = 'background:rgba(20,20,20,.78);color:#fff;border:1px solid rgba(255,255,255,.45);border-radius:18px;padding:7px 10px;font-size:13px;white-space:nowrap;flex-shrink:0;';
+                    chatToggleBtn.style.cssText = 'background:rgba(78,138,125,.86);color:#FFF5F8;border:1px solid rgba(154,214,200,.52);border-radius:999px;padding:7px 10px;font-size:13px;backdrop-filter:blur(8px);white-space:nowrap;flex-shrink:0;';
                     var directRecorder = null;
                     var directMseActive = false;
                     var directMseFallbackTimer = 0;
@@ -4994,8 +5111,8 @@ class MainActivity : LocalizedActivity() {
                         try { record.textContent = Android.getStripchatWatchStateLabel(location.href); }
                         catch (e) { record.textContent = watching ? '◌ 正在確認直播狀態' : '◎ 監錄'; }
                         record.style.background = active
-                            ? 'rgba(110,15,25,.94)'
-                            : (watching ? 'rgba(176,108,0,.94)' : 'rgba(210,25,45,.92)');
+                            ? 'rgba(168,50,76,.95)'
+                            : (watching ? 'rgba(204,118,72,.92)' : 'rgba(216,74,103,.92)');
                         try { if (window.__javSyncStripchatOverlayVis) window.__javSyncStripchatOverlayVis(); } catch (e) {}
                         try { if (window.__javRefreshStripchatWatchUi) window.__javRefreshStripchatWatchUi(); } catch (e) {}
                     }
@@ -5357,7 +5474,7 @@ class MainActivity : LocalizedActivity() {
                         panel.style.border = '0';
                         panel.style.boxShadow = 'none';
                         bar.style.cssText = 'position:absolute;top:10px;right:10px;z-index:5;display:flex;align-items:center;gap:6px;max-width:calc(100% - 115px);margin:0;';
-                        close.style.cssText = 'background:rgba(139,0,255,.88);color:#fff;border:0;border-radius:18px;padding:7px 13px;font-size:13px;white-space:nowrap;flex-shrink:0;';
+                        close.style.cssText = 'background:rgba(216,90,135,.9);color:#FFF5F8;border:1px solid rgba(248,187,208,.55);border-radius:999px;padding:7px 13px;font-size:13px;font-weight:700;backdrop-filter:blur(8px);white-space:nowrap;flex-shrink:0;';
                         video.style.cssText = 'display:block;width:100%;height:100%;max-height:none;background:#000;object-fit:contain;';
                     }
 
@@ -5377,7 +5494,7 @@ class MainActivity : LocalizedActivity() {
                             'z-index:4',
                             'pointer-events:none',
                             'background:transparent',
-                            'color:rgba(255,255,255,.95)',
+                            'color:rgba(255,245,248,.96)',
                             'font:700 13px/1.2 sans-serif',
                             'letter-spacing:.2px',
                             'text-shadow:0 1px 3px rgba(0,0,0,.98),0 0 6px rgba(0,0,0,.9)',
@@ -5414,7 +5531,9 @@ class MainActivity : LocalizedActivity() {
                             e.preventDefault();
                             e.stopPropagation();
                             chatOverlayVisible = !chatOverlayVisible;
-                            chatToggleBtn.style.opacity = chatOverlayVisible ? '1' : '0.48';
+                            chatToggleBtn.style.opacity = chatOverlayVisible ? '1' : '0.78';
+                            chatToggleBtn.style.background = chatOverlayVisible ? 'rgba(78,138,125,.86)' : 'rgba(51,38,49,.82)';
+                            chatToggleBtn.style.borderColor = chatOverlayVisible ? 'rgba(154,214,200,.52)' : 'rgba(244,143,177,.35)';
                             syncOverlayVisibility();
                         };
 
@@ -5598,13 +5717,13 @@ class MainActivity : LocalizedActivity() {
                                     'background:transparent',
                                     'font:500 13px/1.35 sans-serif',
                                     'word-break:break-word',
-                                    'color:' + (msg.isTip ? '#fde047' : '#ffffff'),
+                                    'color:' + (msg.isTip ? '#FFE08A' : '#FFF5F8'),
                                     'text-shadow:0 1px 3px rgba(0,0,0,.98),0 0 5px rgba(0,0,0,.92)'
                                 ].join(';');
                                 if (msg.author) {
                                     var nameSpan = document.createElement('span');
                                     nameSpan.textContent = msg.author + ': ';
-                                    nameSpan.style.cssText = 'font-weight:700;color:' + (msg.isTip ? '#fbbf24' : '#7dd3fc') + ';';
+                                    nameSpan.style.cssText = 'font-weight:700;color:' + (msg.isTip ? '#FFC857' : '#F8BBD0') + ';';
                                     line.appendChild(nameSpan);
                                 }
                                 line.appendChild(document.createTextNode(msg.body));
@@ -5637,7 +5756,7 @@ class MainActivity : LocalizedActivity() {
                         function checkPageRoomStatusViaSameOrigin() {
                             if (pageRoomCheckInFlight) return;
                             var now = Date.now();
-                            if (now - lastPageRoomCheckAt < 5000) return;
+                            if (now - lastPageRoomCheckAt < 3000) return;
                             var username = getPageUsername();
                             if (!username) return;
                             pageRoomCheckInFlight = true;
@@ -5719,10 +5838,19 @@ class MainActivity : LocalizedActivity() {
                                 stalled = true;
                             } else if (Math.abs(curTime - lastObservedVideoTime) < 0.05) {
                                 if (!videoStallSince) videoStallSince = now;
-                                if (now - videoStallSince >= 8000) stalled = true;
+                                if (now - videoStallSince >= 6000) stalled = true;
                             } else {
                                 lastObservedVideoTime = curTime;
                                 videoStallSince = 0;
+                            }
+                            if ((directMseActive || (directRecorder && directRecorder.state !== 'inactive')) &&
+                                (video.ended || (videoStallSince && now - videoStallSince >= 12000))) {
+                                try {
+                                    if (window.Android && Android.reportStripchatPagePrivateDetected) {
+                                        Android.reportStripchatPagePrivateDetected('直播串流中斷，自動停止錄製');
+                                    }
+                                } catch (e) {}
+                                return;
                             }
                             var privateNodes = document.querySelectorAll(
                                 '[class*="private-show" i], [class*="group-show" i], [class*="ticket-show" i], ' +
@@ -5782,10 +5910,10 @@ class MainActivity : LocalizedActivity() {
                         btn.textContent = label;
                         btn.style.cssText = [
                             'flex:1 1 22%',
-                            'background:#151515',
-                            'color:#fff',
-                            'border:1px solid #8b00ff',
-                            'border-radius:6px',
+                            'background:#251C23',
+                            'color:#FFF5F8',
+                            'border:1px solid #5A4052',
+                            'border-radius:12px',
                             'padding:8px 4px',
                             'font-size:13px'
                         ].join(';');
@@ -5825,12 +5953,13 @@ class MainActivity : LocalizedActivity() {
                     playBtn.textContent = '播放';
                     playBtn.style.cssText = [
                         'flex:1 1 22%',
-                        'background:#8b00ff',
-                        'color:#fff',
-                        'border:1px solid #8b00ff',
-                        'border-radius:6px',
+                        'background:#D85A87',
+                        'color:#FFF5F8',
+                        'border:1px solid #F48FB1',
+                        'border-radius:12px',
                         'padding:8px 4px',
-                        'font-size:13px'
+                        'font-size:13px',
+                        'font-weight:700'
                     ].join(';');
                     playBtn.onclick = function(e) {
                         e.preventDefault();
@@ -5853,10 +5982,10 @@ class MainActivity : LocalizedActivity() {
                     var speedSelect = document.createElement('select');
                     speedSelect.style.cssText = [
                         'flex:1 1 46%',
-                        'background:#151515',
-                        'color:#fff',
-                        'border:1px solid #8b00ff',
-                        'border-radius:6px',
+                        'background:#251C23',
+                        'color:#FFF5F8',
+                        'border:1px solid #5A4052',
+                        'border-radius:12px',
                         'padding:8px 4px',
                         'font-size:13px'
                     ].join(';');
@@ -5879,7 +6008,7 @@ class MainActivity : LocalizedActivity() {
                     progress.min = '0';
                     progress.max = '1000';
                     progress.value = '0';
-                    progress.style.cssText = 'flex:1 1 100%;accent-color:#8b00ff;';
+                    progress.style.cssText = 'flex:1 1 100%;accent-color:#E8709B;';
                     progress.oninput = function() {
                         if (video.duration && isFinite(video.duration)) {
                             video.currentTime = video.duration * (parseInt(progress.value, 10) / 1000);
@@ -6018,7 +6147,7 @@ class MainActivity : LocalizedActivity() {
                         stripchatWatchSessionStarting = false
                         stripchatWatchStartRequestedAt = 0L
                         notifyStripchatWatchState()
-                        scheduleStripchatRecordingStatusCheck(20_000L)
+                        scheduleStripchatRecordingStatusCheck(StripchatBroadcastPolicy.API_POLL_RETRY_MS)
                     }
                     return@evaluateJavascript
                 }
@@ -6045,7 +6174,7 @@ class MainActivity : LocalizedActivity() {
                                 stripchatWatchSessionStarting = false
                                 stripchatWatchStartRequestedAt = 0L
                                 notifyStripchatWatchState()
-                                scheduleStripchatRecordingStatusCheck(20_000L)
+                                scheduleStripchatRecordingStatusCheck(StripchatBroadcastPolicy.API_POLL_RETRY_MS)
                             }
                         }
                     }, 1_200L)
@@ -6183,22 +6312,26 @@ class MainActivity : LocalizedActivity() {
             visibility = View.GONE
             setPadding(28, 24, 28, 24)
             background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(android.graphics.Color.rgb(17, 17, 17))
-                cornerRadius = 22f * resources.displayMetrics.density
-                setStroke((1f * resources.displayMetrics.density).toInt(), android.graphics.Color.DKGRAY)
+                setColor(android.graphics.Color.parseColor("#251C23"))
+                cornerRadius = 24f * resources.displayMetrics.density
+                setStroke(
+                    (1f * resources.displayMetrics.density).toInt().coerceAtLeast(1),
+                    android.graphics.Color.parseColor("#5A4052")
+                )
             }
         }
         val title = android.widget.TextView(this).apply {
             text = "輸入四位 PIN 解鎖"
             textSize = 16f
-            setTextColor(android.graphics.Color.WHITE)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(android.graphics.Color.parseColor("#FFF5F8"))
             gravity = android.view.Gravity.CENTER
             setPadding(12, 6, 12, 14)
         }
         val pinDisplay = android.widget.TextView(this).apply {
             text = "○ ○ ○ ○"
             textSize = 25f
-            setTextColor(android.graphics.Color.LTGRAY)
+            setTextColor(android.graphics.Color.parseColor("#F48FB1"))
             gravity = android.view.Gravity.CENTER
             setPadding(12, 4, 12, 16)
         }
@@ -6214,8 +6347,7 @@ class MainActivity : LocalizedActivity() {
                 if (index < enteredPin.length) "●" else "○"
             }
             pinDisplay.setTextColor(
-                if (error) android.graphics.Color.rgb(239, 83, 80)
-                else android.graphics.Color.LTGRAY
+                android.graphics.Color.parseColor(if (error) "#E05A6D" else "#F48FB1")
             )
         }
 
@@ -6230,16 +6362,29 @@ class MainActivity : LocalizedActivity() {
             }
         }
 
-        fun numberButton(label: String, action: () -> Unit): android.widget.Button =
+        fun numberButton(
+            label: String,
+            textColorHex: String = "#FFF5F8",
+            textSizeSp: Float = 20f,
+            action: () -> Unit,
+        ): android.widget.Button =
             android.widget.Button(this).apply {
                 text = label
-                textSize = 20f
-                setTextColor(android.graphics.Color.WHITE)
+                textSize = textSizeSp
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                setTextColor(android.graphics.Color.parseColor(textColorHex))
+                isAllCaps = false
                 minWidth = 0
                 minHeight = 0
-                backgroundTintList = android.content.res.ColorStateList.valueOf(
-                    android.graphics.Color.rgb(35, 35, 35)
-                )
+                backgroundTintList = null
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(android.graphics.Color.parseColor("#332631"))
+                    cornerRadius = 28f * resources.displayMetrics.density
+                    setStroke(
+                        (1f * resources.displayMetrics.density).toInt().coerceAtLeast(1),
+                        android.graphics.Color.parseColor("#5A4052")
+                    )
+                }
                 layoutParams = android.widget.GridLayout.LayoutParams().apply {
                     width = (72f * resources.displayMetrics.density).toInt()
                     height = (56f * resources.displayMetrics.density).toInt()
@@ -6258,7 +6403,7 @@ class MainActivity : LocalizedActivity() {
                 unlockIfValid()
             })
         }
-        pinGrid.addView(numberButton("隱藏") {
+        pinGrid.addView(numberButton("隱藏", textColorHex = "#F8BBD0", textSizeSp = 15f) {
             enteredPin.clear()
             updatePinDisplay()
             hideStripchatPinPad(pinPanel, dialog)
@@ -6268,7 +6413,7 @@ class MainActivity : LocalizedActivity() {
             updatePinDisplay()
             unlockIfValid()
         })
-        pinGrid.addView(numberButton("⌫") {
+        pinGrid.addView(numberButton("⌫", textColorHex = "#F8BBD0", textSizeSp = 18f) {
             if (enteredPin.isNotEmpty()) enteredPin.deleteCharAt(enteredPin.lastIndex)
             updatePinDisplay()
         })
@@ -6383,34 +6528,36 @@ class MainActivity : LocalizedActivity() {
         screenSecureClearedForRecording = false
     }
 
-    private fun startStripchatRecordingStatusMonitor(sourceUrl: String) {
+    private fun startStripchatRecordingStatusMonitor(
+        sourceUrl: String,
+        initialDelayOverrideMs: Long? = null,
+    ) {
         stripchatWatchLiveState = null
         stripchatWatchStatusChecked = false
         stripchatCurrentViewerCount = null
-        stripchatLastStopReason = ""
+        stripchatStopTracker.reset()
         stripchatRecordingStatusUrl = sourceUrl
         stripchatRecordingModelId = 0L
-        stripchatOfflineConfirmations = 0
-        stripchatLastOfflineConfirmationAt = 0L
         stripchatRecordingStatusCheckInFlight.set(false)
         stripchatRecordingStatusGeneration.incrementAndGet()
-        scheduleStripchatRecordingStatusCheck(
-            if (stripchatWatchSessionActive && !stripchatWatchSessionRecording) 0L else 8_000L,
-        )
+        val delayMs = initialDelayOverrideMs ?: if (stripchatWatchSessionActive && !stripchatWatchSessionRecording) {
+            0L
+        } else {
+            StripchatBroadcastPolicy.API_POLL_RECORDING_MS
+        }
+        scheduleStripchatRecordingStatusCheck(delayMs)
     }
 
     private fun stopStripchatRecordingStatusMonitor() {
         stripchatWatchLiveState = null
         stripchatWatchStatusChecked = false
         stripchatCurrentViewerCount = null
-        stripchatLastStopReason = ""
+        stripchatStopTracker.reset()
         stripchatRecordingStatusGeneration.incrementAndGet()
         stripchatRecordingStatusRunnable?.let(stripchatRecordingStatusHandler::removeCallbacks)
         stripchatRecordingStatusRunnable = null
         stripchatRecordingStatusUrl = ""
         stripchatRecordingModelId = 0L
-        stripchatOfflineConfirmations = 0
-        stripchatLastOfflineConfirmationAt = 0L
         stripchatRecordingStatusCheckInFlight.set(false)
     }
 
@@ -6453,49 +6600,43 @@ class MainActivity : LocalizedActivity() {
                 stripchatRecordingStatusCheckInFlight.set(false)
                 stripchatWatchLiveState = isLive
                 stripchatWatchStatusChecked = true
+                val now = System.currentTimeMillis()
                 if (stripchatWatchSessionStarting &&
-                    System.currentTimeMillis() - stripchatWatchStartRequestedAt >= 35_000L) {
+                    now - stripchatWatchStartRequestedAt >= 20_000L) {
                     stripchatWatchSessionStarting = false
                     stripchatWatchStartRequestedAt = 0L
                 }
                 val recordingActive = stripchatStreamRecordingStore.isActive() ||
                     StripchatRecordingService.isRecording
+                var shouldStopNow = false
+                var resumeCooldownRemainingMs: Long? = null
                 when (isLive) {
                     true -> {
-                        stripchatOfflineConfirmations = 0
-                        stripchatLastOfflineConfirmationAt = 0L
-                        stripchatLastStopReason = ""
+                        stripchatStopTracker.reset()
                         if (stripchatWatchSessionActive && !recordingActive) {
-                            val now = System.currentTimeMillis()
-                            if (stripchatWatchSessionStarting &&
-                                now - stripchatWatchStartRequestedAt >= 35_000L
-                            ) {
-                                stripchatWatchSessionStarting = false
-                                stripchatWatchStartRequestedAt = 0L
+                            if (StripchatBroadcastPolicy.canResumeAfterAutoStop(stripchatLastAutoStopAtMs, now)) {
+                                startStripchatWatchRecordingIfReady(pageLive)
+                            } else {
+                                resumeCooldownRemainingMs =
+                                    (StripchatBroadcastPolicy.POST_STOP_RESUME_COOLDOWN_MS - (now - stripchatLastAutoStopAtMs))
+                                        .coerceAtLeast(500L)
                             }
-                            startStripchatWatchRecordingIfReady(pageLive)
                         }
                     }
                     false -> {
                         if (recordingActive) {
-                            if (evaluation.stopReason.isNotBlank()) {
-                                stripchatLastStopReason = evaluation.stopReason
-                            }
-                            val now = System.currentTimeMillis()
-                            if (stripchatOfflineConfirmations == 0 ||
-                                now - stripchatLastOfflineConfirmationAt >= 3_000L
-                            ) {
-                                stripchatOfflineConfirmations++
-                                stripchatLastOfflineConfirmationAt = now
-                                android.util.Log.i(
-                                    "STRIPCHAT_RECORD_STATUS",
-                                    "$username unavailable confirmation $stripchatOfflineConfirmations/2 reason=${stripchatLastStopReason}",
-                                )
-                            }
+                            shouldStopNow = stripchatStopTracker.recordNonPublic(
+                                source = "native-api",
+                                reason = evaluation.stopReason,
+                                shortLabel = evaluation.shortLabel,
+                                nowMs = now,
+                            )
+                            android.util.Log.i(
+                                "STRIPCHAT_RECORD_STATUS",
+                                "$username unavailable confirmation ${stripchatStopTracker.count}/2 reason=${stripchatStopTracker.lastReason}",
+                            )
                         } else {
-                            stripchatOfflineConfirmations = 0
-                            stripchatLastOfflineConfirmationAt = 0L
-                            stripchatLastStopReason = ""
+                            stripchatStopTracker.reset()
                             stripchatWatchSessionStarting = false
                             stripchatWatchStartRequestedAt = 0L
                             notifyStripchatWatchState()
@@ -6506,20 +6647,21 @@ class MainActivity : LocalizedActivity() {
                     }
                 }
                 notifyStripchatWatchState()
-                if (recordingActive && stripchatOfflineConfirmations >= 2) {
-                    val stopReason = stripchatLastStopReason.ifBlank {
+                if (recordingActive && shouldStopNow) {
+                    val stopReason = stripchatStopTracker.lastReason.ifBlank {
                         "公開直播已結束（下播或私密／付費秀），自動停止錄製"
                     }
                     autoStopStripchatRecording(stopReason)
                 } else {
-                    val nextDelay = when {
-                        recordingActive && stripchatOfflineConfirmations > 0 -> 4_000L
-                        recordingActive -> 10_000L
-                        stripchatWatchSessionActive && stripchatWatchSessionStarting -> 20_000L
-                        isLive == null -> 15_000L
-                        stripchatWatchSessionActive -> 45_000L
-                        else -> 12_000L
+                    val baseDelay = when {
+                        recordingActive && stripchatStopTracker.count > 0 -> StripchatBroadcastPolicy.API_POLL_CONFIRMING_MS
+                        recordingActive -> StripchatBroadcastPolicy.API_POLL_RECORDING_MS
+                        stripchatWatchSessionActive && stripchatWatchSessionStarting -> 10_000L
+                        isLive == null -> StripchatBroadcastPolicy.API_POLL_RETRY_MS
+                        stripchatWatchSessionActive -> StripchatBroadcastPolicy.API_POLL_WAITING_MS
+                        else -> StripchatBroadcastPolicy.API_POLL_WAITING_MS
                     }
+                    val nextDelay = resumeCooldownRemainingMs?.let { minOf(it, baseDelay) } ?: baseDelay
                     scheduleStripchatRecordingStatusCheck(nextDelay)
                 }
                 }
@@ -6542,39 +6684,53 @@ class MainActivity : LocalizedActivity() {
                 stripchatWatchLiveState = evaluation.isPublicLive
                 stripchatWatchStatusChecked = true
                 notifyStripchatWatchState()
+                val now = System.currentTimeMillis()
+                if (stripchatWatchSessionActive &&
+                    !stripchatWatchSessionStarting &&
+                    evaluation.isPublicLive == true &&
+                    StripchatBroadcastPolicy.canResumeAfterAutoStop(stripchatLastAutoStopAtMs, now)
+                ) {
+                    probeStripchatPagePlayback(stripchatWatchSessionUrl) { pageLive ->
+                        if (stripchatWatchSessionActive && !stripchatWatchSessionStarting &&
+                            !stripchatStreamRecordingStore.isActive() && !StripchatRecordingService.isRecording
+                        ) {
+                            startStripchatWatchRecordingIfReady(pageLive)
+                        }
+                    }
+                }
             }
             return
         }
+        val now = System.currentTimeMillis()
         when (evaluation.isPublicLive) {
             true -> {
                 stripchatWatchLiveState = true
                 stripchatWatchStatusChecked = true
-                stripchatOfflineConfirmations = 0
-                stripchatLastOfflineConfirmationAt = 0L
-                stripchatLastStopReason = ""
+                if (sourceLabel == "webview-api") {
+                    stripchatStopTracker.reset()
+                }
             }
             false -> {
                 stripchatWatchLiveState = false
                 stripchatWatchStatusChecked = true
-                if (evaluation.stopReason.isNotBlank()) {
-                    stripchatLastStopReason = evaluation.stopReason
-                }
-                val now = System.currentTimeMillis()
-                if (stripchatOfflineConfirmations == 0 ||
-                    now - stripchatLastOfflineConfirmationAt >= 3_000L
-                ) {
-                    stripchatOfflineConfirmations++
-                    stripchatLastOfflineConfirmationAt = now
-                    android.util.Log.i(
-                        "STRIPCHAT_RECORD_STATUS",
-                        "[$sourceLabel] unavailable confirmation $stripchatOfflineConfirmations/2 reason=${stripchatLastStopReason}",
-                    )
-                }
-                if (stripchatOfflineConfirmations >= 2) {
-                    val stopReason = stripchatLastStopReason.ifBlank {
+                val shouldStopNow = stripchatStopTracker.recordNonPublic(
+                    source = sourceLabel,
+                    reason = evaluation.stopReason,
+                    shortLabel = evaluation.shortLabel,
+                    nowMs = now,
+                )
+                android.util.Log.i(
+                    "STRIPCHAT_RECORD_STATUS",
+                    "[$sourceLabel] unavailable confirmation ${stripchatStopTracker.count}/2 reason=${stripchatStopTracker.lastReason}",
+                )
+                if (shouldStopNow) {
+                    val stopReason = stripchatStopTracker.lastReason.ifBlank {
                         "公開直播已結束（下播或私密／付費秀），自動停止錄製"
                     }
                     autoStopStripchatRecording(stopReason)
+                } else {
+                    // 頁內或低解析度剛抓到第 1 次非公開訊號時，立刻排程原生 API 1.5s 後複驗
+                    scheduleStripchatRecordingStatusCheck(StripchatBroadcastPolicy.API_POLL_CONFIRMING_MS)
                 }
             }
             null -> Unit
@@ -6635,30 +6791,8 @@ class MainActivity : LocalizedActivity() {
         }
     }
 
-    private fun extractStripchatViewerCount(root: org.json.JSONObject): Int? {
-        val cam = root.optJSONObject("cam")
-        val user = root.optJSONObject("user")?.optJSONObject("user")
-        val directCandidates = listOf(
-            cam?.optInt("viewersCount", -1),
-            user?.optInt("viewersCount", -1),
-            root.optInt("viewersCount", -1),
-            cam?.optInt("viewers", -1),
-        )
-        directCandidates.firstOrNull { it != null && it >= 0 }?.let { return it }
-        val viewersObj = cam?.optJSONObject("viewers") ?: root.optJSONObject("viewers")
-        if (viewersObj != null) {
-            val total = viewersObj.optInt("total", -1)
-            if (total >= 0) return total
-            val all = viewersObj.optInt("all", -1)
-            if (all >= 0) return all
-            val guests = viewersObj.optInt("guests", -1)
-            val members = viewersObj.optInt("members", -1)
-            if (guests >= 0 || members >= 0) {
-                return guests.coerceAtLeast(0) + members.coerceAtLeast(0)
-            }
-        }
-        return null
-    }
+    private fun extractStripchatViewerCount(root: org.json.JSONObject): Int? =
+        StripchatRoomBroadcastEvaluator.extractViewerCount(root)
 
     private fun notifyStripchatViewerCount(count: Int) {
         if (!::webView.isInitialized || isDestroyed) return
@@ -6669,6 +6803,7 @@ class MainActivity : LocalizedActivity() {
     }
 
     private fun autoStopStripchatRecording(reason: String) {
+        stripchatLastAutoStopAtMs = System.currentTimeMillis()
         stopStripchatRecordingStatusMonitor()
         if (stripchatStreamRecordingStore.isActive()) {
             val quotedReason = org.json.JSONObject.quote(reason)
@@ -7005,7 +7140,7 @@ class MainActivity : LocalizedActivity() {
                     onHealthy(healthyProxy)
                 } else {
                     btnPlay.isEnabled = true
-                    btnPlay.text = "▶"
+                    setPlayButtonPlayIcon()
                     Toast.makeText(this, "Proxy 重新啟動失敗，請完全關閉 APP 後再開啟", Toast.LENGTH_LONG).show()
                 }
             }
@@ -7052,6 +7187,11 @@ class MainActivity : LocalizedActivity() {
             webView.webChromeClient?.onHideCustomView()
             return
         }
+        if (shouldReturnDirectlyToLiveBoard()) {
+            returnToStripchatLiveBoard = false
+            finish()
+            return
+        }
         if (webView.canGoBack()) {
             // 返回上一頁前，把當前的 Y 軸位置直接寫進該網頁的 sessionStorage
             webView.evaluateJavascript(
@@ -7076,6 +7216,9 @@ class MainActivity : LocalizedActivity() {
             // 排行頁仍在目前 task 下方；沒有網頁上一頁時回到原排行與捲動位置。
             returnToSalesRanking = false
             finish()
+        } else if (returnToStripchatLiveBoard) {
+            returnToStripchatLiveBoard = false
+            finish()
         } else {
             if (backPressedTime + 2000 > System.currentTimeMillis()) {
                 showExitConfirmationDialog()
@@ -7097,17 +7240,36 @@ class MainActivity : LocalizedActivity() {
             .show()
     }
     
+    private fun shouldReturnDirectlyToLiveBoard(): Boolean {
+        if (!returnToStripchatLiveBoard) return false
+        if (!webView.canGoBack()) return true
+        val history = webView.copyBackForwardList()
+        val currentIndex = history.currentIndex
+        if (currentIndex <= 0) return true
+        val prevUrl = history.getItemAtIndex(currentIndex - 1)?.url.orEmpty()
+        if (prevUrl.isBlank() ||
+            prevUrl == "about:blank" ||
+            prevUrl.startsWith("data:") ||
+            prevUrl.startsWith("https://javbrowser.app/")
+        ) {
+            return true
+        }
+        val curKey = stripchatModelKey(webView.url.orEmpty())
+        val prevKey = stripchatModelKey(prevUrl)
+        return curKey != null && curKey == prevKey
+    }
+
     private fun setupHomeButton() {
         updateHomeButtonForNavigationContext()
     }
 
     private fun updateHomeButtonForNavigationContext() {
         if (intent.getBooleanExtra(BrowserNavigator.EXTRA_RETURN_TO_HISTORY, false)) {
-            btnHome.text = "×"
+            setHomeButtonVisual(true)
             btnHome.contentDescription = LanguageManager.text(this, "關閉並返回播放紀錄", "Close and return to playback history")
             btnHome.setOnClickListener { finish() }
         } else if (intent.getBooleanExtra(BrowserNavigator.EXTRA_RETURN_TO_SEARCH, false)) {
-            btnHome.text = "×"
+            setHomeButtonVisual(true)
             btnHome.contentDescription = LanguageManager.text(
                 this,
                 "關閉並返回搜尋結果",
@@ -7115,15 +7277,23 @@ class MainActivity : LocalizedActivity() {
             )
             btnHome.setOnClickListener { finish() }
         } else if (returnToSalesRanking) {
-            btnHome.text = "×"
+            setHomeButtonVisual(true)
             btnHome.contentDescription = LanguageManager.text(
                 this,
                 "關閉並返回銷售排行",
                 "Close and return to sales ranking"
             )
             btnHome.setOnClickListener { finish() }
+        } else if (returnToStripchatLiveBoard) {
+            setHomeButtonVisual(true)
+            btnHome.contentDescription = LanguageManager.text(
+                this,
+                "關閉並返回 Stripchat 即時榜",
+                "Close and return to Stripchat live board"
+            )
+            btnHome.setOnClickListener { finish() }
         } else {
-            btnHome.text = "🏠"
+            setHomeButtonVisual(false)
             btnHome.contentDescription = LanguageManager.text(this, "首頁", "Home")
             btnHome.setOnClickListener { loadLandingPage() }
         }
@@ -7269,11 +7439,9 @@ class MainActivity : LocalizedActivity() {
     private fun loadLandingPage() {
         // Reload the landing page
         val english = LanguageManager.isEnglish(this)
-        val searchPlaceholder = if (english) "Search keywords or video code..." else "輸入搜尋關鍵字 / 番號..."
+        val searchPlaceholder = if (english) "Keywords or video code..." else "搜尋番號或關鍵字..."
+        val searchBtnText = if (english) "Search" else "搜尋"
         val addBookmark = if (english) "Add Bookmark" else "存入書籤"
-        val directLinks = if (english) "Go directly to" else "或直接前往"
-        val recentReleases = if (english) "📅 Releases from the last 3 days" else "📅 近3日新着リスト"
-        val salesRankings = if (english) "📊 Sales rankings" else "📊 銷售排行"
         val searchMissAvLabel = if (english) "Search MissAV" else "在 MissAV 搜尋"
         val searchJableLabel = if (english) "Search Jable.TV" else "在 Jable.TV 搜尋"
         val searchAvJoyLabel = if (english) "Search AvJoy" else "在 AvJoy 搜尋"
@@ -7298,242 +7466,543 @@ class MainActivity : LocalizedActivity() {
         val search7MmTvPrefix = org.json.JSONObject.quote("$search7MmTvLabel: ")
         val searchAvplePrefix = org.json.JSONObject.quote("$searchAvpleLabel: ")
         val searchWhosPrefix = org.json.JSONObject.quote("$searchWhosLabel: ")
-        val adHeadline = if (english) "🐱 Lingmao Games — discounts, bonuses and member perks" else "🐱 靈貓遊戲 - 超低折扣 | 海量福利 | 專屬特權"
-        val adAction = if (english) "Tap to download the app" else "點擊下載 APP"
+        val adHeadline = if (english) "🐱 Lingmao Games — member perks" else "🐱 靈貓遊戲 - 專屬福利特權"
+        val adAction = if (english) "Download" else "前往下載"
+
+        val sitesConfigJson = org.json.JSONArray().apply {
+            fun addSite(id: String, name: String, url: String, cat: String, abbr: String, tone: String, defRank: Int) {
+                put(org.json.JSONObject().apply {
+                    put("id", id)
+                    put("name", name)
+                    put("url", url)
+                    put("cat", cat)
+                    put("abbr", abbr)
+                    put("tone", tone)
+                    put("defRank", defRank)
+                })
+            }
+            addSite("missav", "MissAV", domainConfig.getMissAvBaseUrl(), "jp", "M", "rose", 1)
+            addSite("jable", "Jable", "https://${domainConfig.getJableDomain()}/", "jp", "J", "pink", 2)
+            addSite("javdb", "JavDB", "https://javdb.com/", "query", "DB", "plum", 3)
+            addSite("rou", "Rou.Video", "https://${domainConfig.getRouVideoDomain()}/home", "cn", "R", "peach", 4)
+            addSite("avtoday", "AVToday", "https://avtoday.io/cht/index.html", "cn", "AT", "coral", 5)
+            addSite("7mmtv", "7MMTV", domainConfig.get7MmTvBaseUrl(), "jp", "7M", "berry", 6)
+            addSite("avjoy", "AvJoy", "https://${domainConfig.getAvJoyDomain()}/", "cn", "AJ", "peach", 99)
+            addSite("pigav", "PigAV", "https://pigav.ws/", "cn", "P", "rose", 99)
+            addSite("javhd", "JavHDPorn", "https://www.javhdporn.net/", "jp", "JH", "plum", 99)
+            addSite("avple", "Avple", domainConfig.getAvpleBaseUrl(), "jp", "AP", "pink", 99)
+            addSite("whos", "Whos.tv", domainConfig.getWhosBaseUrl(), "cn", "W", "berry", 99)
+            addSite("javday", "JAVDAY", "https://javday.app/", "cn", "JD", "coral", 99)
+            addSite("supjav", "SUPJAV", "https://supjav.com/", "jp", "SJ", "rose", 99)
+            addSite("javrate", "JavRate", "https://www.javrate.com/", "query", "JR", "plum", 99)
+            addSite("javtrailers", "JavTrailers", "https://javtrailers.com/ja/videos", "query", "JT", "pink", 99)
+            addSite("stripchat", "Stripchat", "https://zt.stripchat.com/", "global", "SC", "rose", 99)
+            addSite("pornhub", "Pornhub CN", "https://cn.pornhub.com/", "global", "PH", "peach", 99)
+            addSite("xvideos", "XVideos", "https://www.xvideos.com/", "global", "XV", "berry", 99)
+        }.toString()
+
+        val labelTabFreq = org.json.JSONObject.quote(if (english) "Frequent" else "常用")
+        val labelTabJp = org.json.JSONObject.quote(if (english) "JP" else "日片")
+        val labelTabCn = org.json.JSONObject.quote(if (english) "Asian" else "華語/綜合")
+        val labelTabQuery = org.json.JSONObject.quote(if (english) "Index" else "查詢")
+        val labelTabGlobal = org.json.JSONObject.quote(if (english) "Live/Global" else "歐美/直播")
+        val labelTabAll = org.json.JSONObject.quote(if (english) "All" else "全部")
+        val labelExpandAll = org.json.JSONObject.quote(if (english) "All 18 ▾" else "展開全部 ▾")
+        val labelCollapse = org.json.JSONObject.quote(if (english) "Frequent ▴" else "收合常用 ▴")
+
         val landingHtml = """
             <!DOCTYPE html>
             <html>
             <head>
                 <meta name="viewport" content="width=device-width, initial-scale=1.0">
                 <style>
-                    * { box-sizing: border-box; }
+                    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
                     html { -webkit-text-size-adjust: 100%; }
-                    body { 
-                        background-color: #121212; 
-                        color: white; 
-                        font-family: system-ui, -apple-system, sans-serif;
+                    body {
+                        background: radial-gradient(circle at 85% 0%, rgba(244, 143, 177, 0.14) 0%, transparent 45%),
+                                    linear-gradient(180deg, #1E151C 0%, #161015 100%);
+                        color: #FFF5F8;
+                        font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
                         min-height: 100vh;
                         margin: 0;
-                        padding: 20px 14px 18px;
+                        padding: 14px 14px 18px;
                     }
                     .page {
                         width: 100%;
                         max-width: 760px;
                         margin: 0 auto;
                     }
-                    .title-row {
+                    a { text-decoration: none; }
+
+                    /* 1. 極簡品牌頂列 */
+                    .header-bar {
                         display: flex;
                         align-items: center;
                         justify-content: space-between;
-                        margin: 0 2px 14px;
+                        margin: 0 2px 12px;
                     }
-                    h1 {
+                    .brand-wrap {
+                        display: flex;
+                        align-items: baseline;
+                        gap: 8px;
+                    }
+                    .brand-title {
                         margin: 0;
-                        font-size: 24px;
-                        letter-spacing: .2px;
-                    }
-                    .search-container {
-                        width: 100%;
-                        margin-bottom: 12px;
-                    }
-                    .search-box {
-                        width: 100%;
-                        height: 48px;
-                        padding: 0 14px;
-                        font-size: 16px;
-                        border: 2px solid #BB86FC;
-                        border-radius: 12px;
-                        background-color: #1E1E1E;
-                        color: white;
-                    }
-                    .search-box:focus {
-                        outline: none;
-                        border-color: #CF6FFF;
-                    }
-                    .search-results {
-                        width: 100%;
-                        display: none;
-                        box-sizing: border-box;
-                        margin-top: 12px;
-                        padding: 12px;
-                        border-radius: 12px;
-                        background: #1b1b1b;
-                        border: 1px solid #38313f;
-                    }
-                    .search-results.show {
-                        display: block;
-                    }
-                    .search-results > summary {
-                        display: flex;
-                        align-items: center;
-                        justify-content: space-between;
-                        gap: 12px;
-                        min-height: 40px;
-                        width: 100%;
-                        cursor: pointer;
-                        list-style: none;
-                        font-size: 14px;
-                        line-height: 1.5;
-                        color: #ddd;
-                    }
-                    .search-results > summary::-webkit-details-marker { display: none; }
-                    .search-results > summary::after { content: '+'; color: #BB86FC; font-size: 22px; flex-shrink: 0; }
-                    .search-results[open] > summary::after { content: '−'; }
-                    .search-query-hint {
-                        margin: 4px 0 12px;
-                        font-size: 12px;
-                        color: #a9a2b1;
-                        overflow-wrap: anywhere;
-                        line-height: 1.5;
-                    }
-                    .search-site-grid {
-                        display: grid;
-                        grid-template-columns: repeat(2, minmax(0, 1fr));
-                        gap: 10px;
-                    }
-                    .search-results:not([open]) > .search-site-grid,
-                    .search-results:not([open]) > .search-query-hint { display: none; }
-                    a {
-                        text-decoration: none;
-                    }
-                    .search-results a,
-                    .site-grid a {
-                        display: flex;
-                        min-height: 44px;
-                        padding: 8px 9px;
-                        align-items: center;
-                        justify-content: center;
-                        background-color: #BB86FC; 
-                        color: black; 
-                        border-radius: 10px;
-                        font-size: 14px;
-                        font-weight: 700;
-                        text-align: center;
-                        line-height: 1.2;
-                    }
-                    .search-results a:active,
-                    .site-grid a:active {
-                        background-color: #CF6FFF;
-                    }
-                    .search-site-grid a {
-                        box-sizing: border-box;
-                        min-width: 0;
-                        min-height: 48px;
-                        padding: 10px 8px;
-                        color: #24152B;
-                        overflow-wrap: anywhere;
-                    }
-                    .search-site-grid a:focus-visible { outline: 2px solid white; outline-offset: 2px; }
-                    .quick-grid {
-                        display: grid;
-                        grid-template-columns: repeat(2, minmax(0, 1fr));
-                        gap: 8px;
-                        margin: 0 0 14px;
-                    }
-                    .quick-grid a {
-                        display: flex;
-                        min-height: 54px;
-                        padding: 9px;
-                        align-items: center;
-                        justify-content: center;
-                        border-radius: 12px;
-                        color: #fff;
-                        font-size: 14px;
+                        font-size: 22px;
                         font-weight: 800;
-                        line-height: 1.25;
-                        text-align: center;
+                        letter-spacing: .2px;
+                        background: linear-gradient(90deg, #FFF5F8 0%, #F8BBD0 100%);
+                        -webkit-background-clip: text;
+                        -webkit-text-fill-color: transparent;
                     }
-                    .divider {
-                        width: 100%;
-                        margin: 6px 2px 8px;
-                        color: #aaa;
-                        font-size: 13px;
-                        font-weight: 700;
+                    .brand-dot {
+                        width: 7px;
+                        height: 7px;
+                        border-radius: 50%;
+                        background: #F48FB1;
+                        box-shadow: 0 0 8px rgba(244, 143, 177, 0.75);
+                        display: inline-block;
+                        transform: translateY(-2px);
                     }
-                    .site-grid {
-                        display: grid;
-                        grid-template-columns: repeat(2, minmax(0, 1fr));
-                        gap: 8px;
-                    }
-                    #playback-history-link {
-                        display: block; width: 100%; box-sizing: border-box; margin-top: 14px;
-                        padding: 16px; min-height: 54px; border-radius: 12px; background: #776014;
-                        color: #FFF4C4; font-size: 16px; font-weight: 800; text-align: center;
-                    }
-                    #playback-history-link:active { background: #967B22; }
                     .help-button {
                         width: 32px;
                         height: 32px;
                         border-radius: 50%;
-                        background-color: #333;
-                        color: white;
+                        background: rgba(255, 255, 255, 0.06);
+                        color: #F8BBD0;
                         display: flex;
                         align-items: center;
                         justify-content: center;
-                        font-weight: bold;
+                        font-weight: 700;
                         font-size: 14px;
                         cursor: pointer;
-                        border: 1px solid #666;
+                        border: 1px solid rgba(244, 143, 177, 0.24);
                     }
-                    #jav-hint { margin-top: 8px !important; }
-                    #clipboard-link { margin: 0 0 14px; padding: 14px; border: 1px solid #BB86FC; border-radius: 12px; background: #251b32; }
+                    .help-button:active { transform: scale(0.94); background: rgba(244, 143, 177, 0.2); }
+
+                    /* 剪貼簿偵測卡片 */
+                    #clipboard-link {
+                        margin: 0 0 12px;
+                        padding: 13px 14px;
+                        border: 1px solid rgba(244, 143, 177, 0.55);
+                        border-radius: 16px;
+                        background: #2C1E29;
+                        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+                    }
                     #clipboard-link[hidden] { display: none; }
-                    #clipboard-link p { margin: 6px 0 12px; }
-                    #clipboard-link-url { display: block; color: #ccc; font-size: 13px; overflow-wrap: anywhere; margin-bottom: 12px; }
+                    #clipboard-link p { margin: 4px 0 10px; color: #F5DCE6; font-size: 13px; }
+                    #clipboard-link-url { display: block; color: #CFAAB9; font-size: 12px; overflow-wrap: anywhere; margin-bottom: 10px; }
                     .clipboard-actions { display: flex; gap: 8px; }
-                    .clipboard-actions button { min-height: 44px; padding: 10px 16px; border: 0; border-radius: 8px; font-weight: bold; }
-                    #clipboard-link-open { background: #BB86FC; color: #24152B; }
-                    #clipboard-link-dismiss { background: #3b3345; color: #fff; }
-                    #btn-save-jav {
-                        min-height: 44px;
-                        padding: 8px 12px !important;
-                        border-radius: 10px !important;
-                        font-size: 14px !important;
+                    .clipboard-actions button { min-height: 40px; padding: 8px 16px; border: 0; border-radius: 12px; font-weight: 700; font-size: 13px; }
+                    #clipboard-link-open { background: linear-gradient(135deg, #F48FB1 0%, #D85A87 100%); color: #FFFFFF; }
+                    #clipboard-link-dismiss { background: #463442; color: #FFEBF2; }
+
+                    /* 2. 單行膠囊合體搜尋欄 */
+                    .search-container {
+                        width: 100%;
+                        margin-bottom: 12px;
                     }
+                    .search-pill {
+                        display: flex;
+                        align-items: center;
+                        height: 50px;
+                        padding: 5px 5px 5px 14px;
+                        border-radius: 25px;
+                        background: #281D25;
+                        border: 1.5px solid rgba(244, 143, 177, 0.34);
+                        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+                        transition: border-color .2s ease, box-shadow .2s ease;
+                    }
+                    .search-pill:focus-within {
+                        border-color: #F48FB1;
+                        box-shadow: 0 0 0 3px rgba(244, 143, 177, 0.20);
+                    }
+                    .search-icon {
+                        width: 18px;
+                        height: 18px;
+                        flex-shrink: 0;
+                        color: #F48FB1;
+                        margin-right: 8px;
+                        opacity: 0.9;
+                    }
+                    .search-box {
+                        flex: 1;
+                        min-width: 0;
+                        height: 100%;
+                        padding: 0 8px 0 0;
+                        font-size: 15px;
+                        border: 0;
+                        background: transparent;
+                        color: #FFF5F8;
+                    }
+                    .search-box::placeholder { color: #A68B98; }
+                    .search-box:focus { outline: none; }
+                    .search-go-btn {
+                        height: 38px;
+                        padding: 0 16px;
+                        border: 0;
+                        border-radius: 19px;
+                        background: linear-gradient(135deg, #F48FB1 0%, #D85A87 100%);
+                        color: #FFFFFF;
+                        font-size: 13.5px;
+                        font-weight: 800;
+                        letter-spacing: .3px;
+                        flex-shrink: 0;
+                        box-shadow: 0 3px 10px rgba(216, 90, 135, 0.32);
+                    }
+                    .search-go-btn:active { transform: scale(0.96); }
+
+                    #jav-hint { margin-top: 8px !important; }
+                    #btn-save-jav {
+                        display: block;
+                        width: 100%;
+                        min-height: 44px;
+                        padding: 10px 14px !important;
+                        border: 0;
+                        border-radius: 14px !important;
+                        background: linear-gradient(135deg, #F48FB1 0%, #D85A87 100%);
+                        color: #FFFFFF;
+                        font-size: 14px !important;
+                        font-weight: 800;
+                        text-align: center;
+                        box-shadow: 0 4px 12px rgba(216, 90, 135, 0.28);
+                    }
+
+                    /* 備用原站搜尋摺疊卡 */
+                    .search-results {
+                        width: 100%;
+                        display: none;
+                        box-sizing: border-box;
+                        margin-top: 10px;
+                        padding: 10px 12px;
+                        border-radius: 16px;
+                        background: #251C23;
+                        border: 1px solid #4A3644;
+                    }
+                    .search-results.show { display: block; }
+                    .search-results > summary {
+                        display: flex;
+                        align-items: center;
+                        justify-content: space-between;
+                        gap: 10px;
+                        min-height: 34px;
+                        width: 100%;
+                        cursor: pointer;
+                        list-style: none;
+                        font-size: 13px;
+                        color: #F3DCE6;
+                    }
+                    .search-results > summary::-webkit-details-marker { display: none; }
+                    .search-results > summary::after { content: '+'; color: #F48FB1; font-size: 20px; flex-shrink: 0; }
+                    .search-results[open] > summary::after { content: '−'; }
+                    .search-query-hint {
+                        margin: 4px 0 10px;
+                        font-size: 12px;
+                        color: #BFA6B2;
+                        overflow-wrap: anywhere;
+                    }
+                    .search-site-grid {
+                        display: grid;
+                        grid-template-columns: repeat(3, minmax(0, 1fr));
+                        gap: 8px;
+                    }
+                    .search-results:not([open]) > .search-site-grid,
+                    .search-results:not([open]) > .search-query-hint { display: none; }
+                    .search-site-grid a {
+                        display: flex;
+                        min-height: 40px;
+                        padding: 6px;
+                        align-items: center;
+                        justify-content: center;
+                        background: rgba(244, 143, 177, 0.14);
+                        border: 1px solid rgba(244, 143, 177, 0.30);
+                        color: #FFEAF1;
+                        border-radius: 11px;
+                        font-size: 12.5px;
+                        font-weight: 700;
+                        text-align: center;
+                        overflow-wrap: anywhere;
+                    }
+                    .search-site-grid a:active { background: rgba(244, 143, 177, 0.28); }
+
+                    /* 3. Stripchat 直播專區 Hero 主卡片 */
+                    .live-hero {
+                        position: relative;
+                        overflow: hidden;
+                        margin-bottom: 12px;
+                        padding: 15px 15px 13px;
+                        border-radius: 20px;
+                        background: radial-gradient(circle at 95% 10%, rgba(255, 224, 236, 0.25) 0%, transparent 45%),
+                                    linear-gradient(135deg, #E86A92 0%, #B83D6B 58%, #882D54 100%);
+                        box-shadow: 0 8px 22px rgba(216, 90, 135, 0.28);
+                    }
+                    .live-hero-main {
+                        display: flex;
+                        align-items: center;
+                        justify-content: space-between;
+                        gap: 12px;
+                        color: #FFFFFF;
+                    }
+                    .live-hero-main:active { opacity: 0.9; }
+                    .live-badge {
+                        display: inline-flex;
+                        align-items: center;
+                        gap: 5px;
+                        padding: 3px 9px;
+                        border-radius: 999px;
+                        background: rgba(255, 255, 255, 0.20);
+                        font-size: 10.5px;
+                        font-weight: 800;
+                        letter-spacing: .5px;
+                        margin-bottom: 6px;
+                    }
+                    .live-pulse {
+                        width: 6px;
+                        height: 6px;
+                        border-radius: 50%;
+                        background: #FFF;
+                        box-shadow: 0 0 6px #FFF;
+                        animation: pulse 1.8s infinite ease-in-out;
+                    }
+                    @keyframes pulse {
+                        0%, 100% { opacity: 1; transform: scale(1); }
+                        50% { opacity: .45; transform: scale(0.8); }
+                    }
+                    .live-title {
+                        font-size: 18px;
+                        font-weight: 800;
+                        line-height: 1.2;
+                        color: #FFFFFF;
+                    }
+                    .live-sub {
+                        margin-top: 3px;
+                        font-size: 12px;
+                        color: rgba(255, 240, 246, 0.88);
+                    }
+                    .live-arrow {
+                        width: 36px;
+                        height: 36px;
+                        border-radius: 50%;
+                        background: rgba(255, 255, 255, 0.22);
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                        flex-shrink: 0;
+                        color: #FFFFFF;
+                    }
+                    .live-sub-actions {
+                        display: grid;
+                        grid-template-columns: repeat(2, minmax(0, 1fr));
+                        gap: 8px;
+                        margin-top: 12px;
+                    }
+                    .live-pill-btn {
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                        gap: 6px;
+                        height: 34px;
+                        border-radius: 12px;
+                        background: rgba(34, 15, 24, 0.28);
+                        border: 1px solid rgba(255, 255, 255, 0.22);
+                        color: #FFF5F8;
+                        font-size: 12.5px;
+                        font-weight: 700;
+                    }
+                    .live-pill-btn:active { background: rgba(255, 255, 255, 0.22); }
+
+                    /* 4. 4 格 Bento 核心功能快選列 */
+                    .bento-grid {
+                        display: grid;
+                        grid-template-columns: repeat(4, minmax(0, 1fr));
+                        gap: 8px;
+                        margin-bottom: 16px;
+                    }
+                    .bento-item {
+                        display: flex;
+                        flex-direction: column;
+                        align-items: center;
+                        justify-content: center;
+                        padding: 11px 4px 10px;
+                        border-radius: 16px;
+                        background: #261C24;
+                        border: 1px solid rgba(244, 143, 177, 0.16);
+                        color: #FCECF2;
+                        transition: transform .12s ease, background .15s ease;
+                    }
+                    .bento-item:active {
+                        transform: scale(0.96);
+                        background: #332430;
+                    }
+                    .bento-icon-box {
+                        width: 34px;
+                        height: 34px;
+                        border-radius: 11px;
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                        margin-bottom: 6px;
+                    }
+                    .bento-icon-box svg { width: 18px; height: 18px; }
+                    .bento-rose { background: rgba(244, 143, 177, 0.18); color: #F48FB1; }
+                    .bento-peach { background: rgba(255, 171, 145, 0.18); color: #FFAB91; }
+                    .bento-berry { background: rgba(206, 147, 216, 0.18); color: #E1BEE7; }
+                    .bento-mint { background: rgba(128, 203, 196, 0.18); color: #80CBC4; }
+                    .bento-label {
+                        font-size: 11.5px;
+                        font-weight: 700;
+                        line-height: 1.2;
+                        text-align: center;
+                        white-space: nowrap;
+                    }
+
+                    /* 5. 精選站點分類頁籤 ＋ 3 欄卡片網格 */
+                    .section-head {
+                        display: flex;
+                        align-items: center;
+                        justify-content: space-between;
+                        margin: 0 2px 9px;
+                    }
+                    .section-title {
+                        font-size: 14px;
+                        font-weight: 800;
+                        color: #F5DCE6;
+                        letter-spacing: .2px;
+                    }
+                    .expand-btn {
+                        border: 1px solid rgba(244, 143, 177, 0.28);
+                        background: rgba(244, 143, 177, 0.10);
+                        color: #F8BBD0;
+                        border-radius: 999px;
+                        padding: 4px 11px;
+                        font-size: 11.5px;
+                        font-weight: 700;
+                    }
+                    .expand-btn:active { background: rgba(244, 143, 177, 0.24); }
+                    .site-tabs {
+                        display: flex;
+                        gap: 6px;
+                        overflow-x: auto;
+                        padding-bottom: 8px;
+                        margin-bottom: 4px;
+                        scrollbar-width: none;
+                    }
+                    .site-tabs::-webkit-scrollbar { display: none; }
+                    .site-tab {
+                        flex: 0 0 auto;
+                        border: 1px solid rgba(244, 143, 177, 0.18);
+                        background: #251C23;
+                        color: #C7AEBA;
+                        border-radius: 999px;
+                        padding: 5px 12px;
+                        font-size: 12px;
+                        font-weight: 700;
+                    }
+                    .site-tab.active {
+                        background: #D85A87;
+                        border-color: #D85A87;
+                        color: #FFFFFF;
+                    }
+                    .site-grid {
+                        display: grid;
+                        grid-template-columns: repeat(3, minmax(0, 1fr));
+                        gap: 8px;
+                    }
+                    .site-card {
+                        display: flex;
+                        flex-direction: column;
+                        align-items: center;
+                        justify-content: center;
+                        gap: 6px;
+                        min-height: 70px;
+                        padding: 10px 6px;
+                        border-radius: 16px;
+                        background: #261C24;
+                        border: 1px solid rgba(244, 143, 177, 0.16);
+                        color: #FFEBF2;
+                        transition: transform .12s ease, background .15s ease;
+                    }
+                    .site-card:active {
+                        transform: scale(0.96);
+                        background: #352531;
+                    }
+                    .site-avatar {
+                        width: 28px;
+                        height: 28px;
+                        border-radius: 10px;
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                        font-size: 11px;
+                        font-weight: 800;
+                        letter-spacing: -.3px;
+                    }
+                    .tone-rose { background: rgba(244, 143, 177, 0.22); color: #F8BBD0; }
+                    .tone-pink { background: rgba(232, 106, 146, 0.24); color: #FFCDD8; }
+                    .tone-plum { background: rgba(181, 101, 148, 0.26); color: #F0BFE0; }
+                    .tone-peach { background: rgba(224, 122, 104, 0.24); color: #FFCCBC; }
+                    .tone-coral { background: rgba(224, 90, 109, 0.24); color: #FFC1CB; }
+                    .tone-berry { background: rgba(171, 71, 188, 0.22); color: #E1BEE7; }
+                    .site-name {
+                        font-size: 12px;
+                        font-weight: 700;
+                        line-height: 1.15;
+                        text-align: center;
+                        white-space: nowrap;
+                        overflow: hidden;
+                        text-overflow: ellipsis;
+                        max-width: 100%;
+                    }
+
+                    /* 6. 低調收合底部推廣卡 */
                     .ad-wrap {
                         position: relative;
                         margin-top: 14px;
                     }
                     .ad-card {
                         display: flex;
-                        min-height: 58px;
-                        padding: 10px 46px 10px 12px;
+                        min-height: 52px;
+                        padding: 10px 44px 10px 14px;
                         align-items: center;
                         justify-content: space-between;
                         gap: 8px;
-                        background: linear-gradient(135deg, #586bd8 0%, #7447a8 100%);
-                        border-radius: 12px;
-                        color: white;
-                        box-shadow: 0 3px 10px rgba(0,0,0,.25);
+                        background: linear-gradient(135deg, #4A2D3E 0%, #341F2C 100%);
+                        border: 1px solid rgba(244, 143, 177, 0.16);
+                        border-radius: 14px;
+                        color: #F5DCE6;
                     }
-                    .ad-main { font-size: 13px; font-weight: 800; line-height: 1.25; }
-                    .ad-action { flex: 0 0 auto; font-size: 12px; opacity: .9; }
+                    .ad-main { font-size: 12px; font-weight: 700; line-height: 1.25; }
+                    .ad-action { flex: 0 0 auto; font-size: 11.5px; color: #F48FB1; font-weight: 700; }
                     .ad-toggle {
                         position: absolute;
-                        top: 9px;
+                        top: 7px;
                         right: 8px;
-                        width: 32px;
-                        height: 32px;
+                        width: 28px;
+                        height: 28px;
                         padding: 0;
                         border: 0;
                         border-radius: 8px;
-                        background: rgba(0,0,0,.25);
-                        color: #fff;
-                        font-size: 18px;
+                        background: rgba(255, 255, 255, 0.08);
+                        color: #E2CCD5;
+                        font-size: 16px;
                     }
-                    .ad-wrap.collapsed .ad-card { min-height: 42px; padding-top: 7px; padding-bottom: 7px; }
+                    .ad-wrap.collapsed .ad-card { min-height: 40px; padding-top: 6px; padding-bottom: 6px; }
                     .ad-wrap.collapsed .ad-action { display: none; }
+
                     @media (min-width: 620px) {
-                        .site-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-                        .search-site-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+                        .site-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+                        .search-site-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
                     }
                 </style>
             </head>
             <body>
               <main class="page">
-                <div class="title-row">
-                    <h1>JAV Browser</h1>
-                    <div class="help-button" onclick="showHelp()">?</div>
+                <div class="header-bar">
+                    <div class="brand-wrap">
+                        <h1 class="brand-title">JAV Browser</h1>
+                        <span class="brand-dot"></span>
+                    </div>
+                    <div class="help-button" onclick="showHelp()" aria-label="說明">?</div>
                 </div>
 
                 <section id="clipboard-link" hidden aria-live="polite">
@@ -7545,12 +8014,18 @@ class MainActivity : LocalizedActivity() {
                         <button id="clipboard-link-dismiss" onclick="document.getElementById('clipboard-link').hidden=true;Android.dismissClipboardLink()">${if (english) "Not now" else "暫時不要"}</button>
                     </div>
                 </section>
-                
+
                 <div class="search-container">
-                    <input type="text" id="searchInput" class="search-box" placeholder="$searchPlaceholder" />
-                    <button id="unifiedSearchButton" onclick="Android.openUnifiedSearch(document.getElementById('searchInput').value)" style="display:block;width:100%;margin-top:10px;padding:14px;background:#BB86FC;color:#24152B;border:0;border-radius:8px;font-size:16px;font-weight:bold;">${if (english) "Search all sites · Unified results" else "統一跨站搜尋 · 彙整結果"}</button>
+                    <div class="search-pill">
+                        <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                            <circle cx="11" cy="11" r="7"></circle>
+                            <path d="M20 20L16.2 16.2"></path>
+                        </svg>
+                        <input type="text" id="searchInput" class="search-box" placeholder="$searchPlaceholder" />
+                        <button id="unifiedSearchButton" class="search-go-btn" onclick="Android.openUnifiedSearch(document.getElementById('searchInput').value)">$searchBtnText</button>
+                    </div>
                     <div id="jav-hint" style="display:none; margin-top:10px;">
-                        <button id="btn-save-jav" onclick="handleSaveJav()" style="display:block; width:100%; padding:15px 30px; background:#BB86FC; color:black; border:none; border-radius:8px; cursor:pointer; font-size:16px; font-weight:bold; text-align:center; box-sizing:border-box; transition:background 0.3s ease;">📚 <span id="jav-detected-label">$addBookmark</span></button>
+                        <button id="btn-save-jav" onclick="handleSaveJav()">📚 <span id="jav-detected-label">$addBookmark</span></button>
                     </div>
                     <details id="searchResults" class="search-results">
                         <summary>${if (english) "Fallback: search on an original site" else "備用：到個別原站搜尋"}</summary>
@@ -7572,34 +8047,87 @@ class MainActivity : LocalizedActivity() {
                     </details>
                 </div>
 
-                <div class="quick-grid">
-                    <a href="javascript:Android.openTodayNew()" style="background:#1565C0;">$recentReleases</a>
-                    <a href="javascript:Android.openSalesRankings()" style="background:#00897B;">$salesRankings</a>
+                <!-- Stripchat 直播專區 Hero 主卡片 -->
+                <section class="live-hero">
+                    <a class="live-hero-main" href="javascript:Android.openStripchatLiveBoard()">
+                        <div>
+                            <div class="live-badge"><span class="live-pulse"></span> LIVE</div>
+                            <div class="live-title">${if (english) "Stripchat Live Board" else "Stripchat 即時熱度榜"}</div>
+                            <div class="live-sub">${if (english) "Hot live streams · Multi-view & lossless record" else "熱門開播排行 · 多畫面監看與無損直錄"}</div>
+                        </div>
+                        <div class="live-arrow">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M9 6L15 12L9 18"></path>
+                            </svg>
+                        </div>
+                    </a>
+                    <div class="live-sub-actions">
+                        <a class="live-pill-btn" href="javascript:Android.openStripchatLiveBoardFavorites()">
+                            <span>★</span><span>${if (english) "Favorites Live" else "已收藏開播"}</span>
+                        </a>
+                        <a class="live-pill-btn" href="javascript:Android.navigateToUrl('https://zt.stripchat.com/')">
+                            <span>🌐</span><span>${if (english) "Official Site" else "Stripchat 官網"}</span>
+                        </a>
+                    </div>
+                </section>
+
+                <!-- 4 格 Bento 核心功能快選 -->
+                <div class="bento-grid">
+                    <a class="bento-item" href="javascript:Android.openTodayNew()">
+                        <div class="bento-icon-box bento-rose">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="3" y="4" width="18" height="17" rx="3"></rect>
+                                <path d="M8 2V6M16 2V6M3 10H21"></path>
+                            </svg>
+                        </div>
+                        <span class="bento-label">${if (english) "Recent" else "近3日新着"}</span>
+                    </a>
+                    <a class="bento-item" href="javascript:Android.openSalesRankings()">
+                        <div class="bento-icon-box bento-peach">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M4 20V14M10 20V8M16 20V11M22 20V4"></path>
+                            </svg>
+                        </div>
+                        <span class="bento-label">${if (english) "Rankings" else "銷售排行"}</span>
+                    </a>
+                    <a class="bento-item" href="javascript:Android.openPlaybackHistory()">
+                        <div class="bento-icon-box bento-berry">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <circle cx="12" cy="12" r="9"></circle>
+                                <path d="M12 7V12L15.5 14"></path>
+                            </svg>
+                        </div>
+                        <span class="bento-label">${if (english) "History" else "播放紀錄"}</span>
+                    </a>
+                    <a class="bento-item" href="javascript:Android.openDownloads()">
+                        <div class="bento-icon-box bento-mint">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="3" y="4" width="18" height="16" rx="3"></rect>
+                                <circle cx="8.5" cy="9.5" r="1.5"></circle>
+                                <path d="M21 16L16 11L6 20"></path>
+                            </svg>
+                        </div>
+                        <span class="bento-label">${if (english) "Album" else "下載相簿"}</span>
+                    </a>
                 </div>
 
-                <div class="divider">$directLinks</div>
-                <div class="site-grid">
-                
-                    <a href="javascript:Android.navigateToUrl('${domainConfig.getMissAvBaseUrl()}')">MissAV</a>
-                    <a href="javascript:Android.navigateToUrl('https://${domainConfig.getJableDomain()}/')">Jable</a>
-                    <a href="javascript:Android.navigateToUrl('https://${domainConfig.getRouVideoDomain()}/home')">Rou.Video</a>
-                    <a href="javascript:Android.navigateToUrl('https://${domainConfig.getAvJoyDomain()}/')">AvJoy</a>
-                    <a href="javascript:Android.navigateToUrl('https://pigav.ws/')">PigAV</a>
-                    <a href="javascript:Android.navigateToUrl('https://avtoday.io/cht/index.html')">AVToday</a>
-                    <a href="javascript:Android.navigateToUrl('https://www.javhdporn.net/')">JavHDPorn</a>
-                    <a href="javascript:Android.navigateToUrl('${domainConfig.get7MmTvBaseUrl()}')">7MMTV</a>
-                    <a href="javascript:Android.navigateToUrl('${domainConfig.getAvpleBaseUrl()}')">Avple</a>
-                    <a href="javascript:Android.navigateToUrl('${domainConfig.getWhosBaseUrl()}')">Whos.tv</a>
-                    <a href="javascript:Android.navigateToUrl('https://javday.app/')">JAVDAY</a>
-                    <a href="javascript:Android.navigateToUrl('https://supjav.com/')">SUPJAV</a>
-                    <a href="javascript:Android.navigateToUrl('https://www.javrate.com/')">JavRate</a>
-                    <a href="javascript:Android.navigateToUrl('https://javdb.com/')">JavDB</a>
-                    <a href="javascript:Android.navigateToUrl('https://javtrailers.com/ja/videos')">JavTrailers</a>
-                    <a href="javascript:Android.navigateToUrl('https://zt.stripchat.com/')">Stripchat</a>
-                    <a href="javascript:Android.navigateToUrl('https://cn.pornhub.com/')">Pornhub CN</a>
-                    <a href="javascript:Android.navigateToUrl('https://www.xvideos.com/')">XVideos</a>
+                <!-- 精選站點分類與常用卡片網格 -->
+                <section class="sites-section">
+                    <div class="section-head">
+                        <span class="section-title">${if (english) "Featured Sites" else "精選站點"}</span>
+                        <button type="button" id="toggleAllSitesBtn" class="expand-btn" onclick="toggleAllSites()"></button>
+                    </div>
+                    <div class="site-tabs" id="siteTabs"></div>
+                    <div class="site-grid" id="siteGrid"></div>
+                </section>
+
+                <div class="ad-wrap collapsed" id="lingmaoAd">
+                    <a class="ad-card" href="https://www.277sy.com/index.php/Rmiddle/down_ra/?appid=401&tgid=da0003500&type=1">
+                        <span class="ad-main">$adHeadline</span>
+                        <span class="ad-action">$adAction</span>
+                    </a>
+                    <button class="ad-toggle" onclick="toggleLandingAd(event)" aria-label="展開或收合">+</button>
                 </div>
-                <a id="playback-history-link" href="javascript:Android.openPlaybackHistory()">${if (english) "📜 Playback history" else "📜 播放紀錄"}</a>
 
                 <script>
                     const searchInput = document.getElementById('searchInput');
@@ -7616,6 +8144,103 @@ class MainActivity : LocalizedActivity() {
                     const searchJavday = document.getElementById('searchJavday');
                     const searchRouVideos = document.getElementById('searchRouVideos');
                     const searchRouSeries = document.getElementById('searchRouSeries');
+
+                    // ── Sites catalog & dynamic frequent ranking ────────────────
+                    const SITE_CATALOG = $sitesConfigJson;
+                    const TAB_DEFS = [
+                        { id: 'freq', label: $labelTabFreq },
+                        { id: 'jp', label: $labelTabJp },
+                        { id: 'cn', label: $labelTabCn },
+                        { id: 'query', label: $labelTabQuery },
+                        { id: 'global', label: $labelTabGlobal },
+                        { id: 'all', label: $labelTabAll }
+                    ];
+                    let currentSiteTab = 'freq';
+
+                    function readSiteHits() {
+                        try {
+                            return JSON.parse(localStorage.getItem('landingSiteHits') || '{}') || {};
+                        } catch (e) {
+                            return {};
+                        }
+                    }
+
+                    function recordSiteClick(siteId) {
+                        try {
+                            const hits = readSiteHits();
+                            hits[siteId] = (hits[siteId] || 0) + 1;
+                            localStorage.setItem('landingSiteHits', JSON.stringify(hits));
+                        } catch (e) {}
+                    }
+
+                    function openCatalogSite(siteId, targetUrl) {
+                        recordSiteClick(siteId);
+                        renderSiteTabsAndGrid();
+                        Android.navigateToUrl(targetUrl);
+                    }
+
+                    function getSitesForTab(tabId) {
+                        if (tabId === 'all') return SITE_CATALOG;
+                        if (tabId === 'freq') {
+                            const hits = readSiteHits();
+                            return SITE_CATALOG.slice().sort(function(a, b) {
+                                const ha = hits[a.id] || 0;
+                                const hb = hits[b.id] || 0;
+                                if (hb !== ha) return hb - ha;
+                                return a.defRank - b.defRank;
+                            }).slice(0, 6);
+                        }
+                        return SITE_CATALOG.filter(function(item) { return item.cat === tabId; });
+                    }
+
+                    function renderSiteTabsAndGrid() {
+                        const tabsEl = document.getElementById('siteTabs');
+                        const gridEl = document.getElementById('siteGrid');
+                        const toggleBtn = document.getElementById('toggleAllSitesBtn');
+                        if (!tabsEl || !gridEl) return;
+
+                        tabsEl.innerHTML = '';
+                        TAB_DEFS.forEach(function(tab) {
+                            const btn = document.createElement('button');
+                            btn.type = 'button';
+                            btn.className = 'site-tab' + (currentSiteTab === tab.id ? ' active' : '');
+                            btn.textContent = tab.label;
+                            btn.onclick = function() {
+                                currentSiteTab = tab.id;
+                                renderSiteTabsAndGrid();
+                            };
+                            tabsEl.appendChild(btn);
+                        });
+
+                        if (toggleBtn) {
+                            toggleBtn.textContent = currentSiteTab === 'all' ? $labelCollapse : $labelExpandAll;
+                        }
+
+                        gridEl.innerHTML = '';
+                        getSitesForTab(currentSiteTab).forEach(function(site) {
+                            const card = document.createElement('a');
+                            card.className = 'site-card';
+                            card.href = 'javascript:void(0)';
+                            card.onclick = function() { openCatalogSite(site.id, site.url); };
+
+                            const avatar = document.createElement('span');
+                            avatar.className = 'site-avatar tone-' + site.tone;
+                            avatar.textContent = site.abbr;
+
+                            const label = document.createElement('span');
+                            label.className = 'site-name';
+                            label.textContent = site.name;
+
+                            card.appendChild(avatar);
+                            card.appendChild(label);
+                            gridEl.appendChild(card);
+                        });
+                    }
+
+                    function toggleAllSites() {
+                        currentSiteTab = currentSiteTab === 'all' ? 'freq' : 'all';
+                        renderSiteTabsAndGrid();
+                    }
 
                     // ── JAV code detection ──────────────────────────────────────
                     var _javCodes = [];
@@ -7649,27 +8274,27 @@ class MainActivity : LocalizedActivity() {
                         var btn = document.getElementById('btn-save-jav');
                         btn.disabled = true;
                         btn.style.cursor = 'not-allowed';
-                        btn.style.background = 'linear-gradient(to right, #7B1FA2 0%, #BB86FC 0%)';
+                        btn.style.background = 'linear-gradient(to right, #AD3E68 0%, #F48FB1 0%)';
                         document.getElementById('jav-detected-label').textContent = $savingLabel + '0 / ' + _javCodes.length;
                         Android.saveJavCodes(JSON.stringify(_javCodes));
                     }
                     function updateBatchProgress(done, total) {
                         var btn = document.getElementById('btn-save-jav');
                         var pct = Math.round(done / total * 100);
-                        btn.style.background = 'linear-gradient(to right, #7B1FA2 ' + pct + '%, #BB86FC ' + pct + '%)';
+                        btn.style.background = 'linear-gradient(to right, #AD3E68 ' + pct + '%, #F48FB1 ' + pct + '%)';
                         document.getElementById('jav-detected-label').textContent = $savingLabel + done + ' / ' + total;
                         if (done >= total) {
-                            btn.style.background = '#7B1FA2';
+                            btn.style.background = '#AD3E68';
                             document.getElementById('jav-detected-label').textContent = $savedPrefix + total + $savedSuffix;
                             setTimeout(function() {
                                 btn.disabled = false;
                                 btn.style.cursor = 'pointer';
-                                btn.style.background = '#BB86FC';
+                                btn.style.background = 'linear-gradient(135deg, #F48FB1 0%, #D85A87 100%)';
                                 updateJavHint(_javCodes);
                             }, 1800);
                         }
                     }
-                    // 剪貼簿回呼：直接填入搜尋框，顯示紫色存入書籤按鈕
+                    // 剪貼簿回呼：直接填入搜尋框或顯示剪貼簿快開卡
                     function onClipboardResult(text, link) {
                         var card = document.getElementById('clipboard-link');
                         card.hidden = !link;
@@ -7742,23 +8367,22 @@ class MainActivity : LocalizedActivity() {
                         try { localStorage.setItem('landingAdCollapsed', collapsed ? '1' : '0'); } catch (e) {}
                     }
                     window.addEventListener('DOMContentLoaded', function() {
+                        renderSiteTabsAndGrid();
                         try {
-                            if (localStorage.getItem('landingAdCollapsed') === '1') {
-                                var ad = document.getElementById('lingmaoAd');
+                            var ad = document.getElementById('lingmaoAd');
+                            if (localStorage.getItem('landingAdCollapsed') === '0') {
+                                ad.classList.remove('collapsed');
+                                ad.querySelector('.ad-toggle').textContent = '−';
+                            } else {
                                 ad.classList.add('collapsed');
                                 ad.querySelector('.ad-toggle').textContent = '+';
                             }
                         } catch (e) {}
                     });
+                    window.addEventListener('pageshow', function() {
+                        renderSiteTabsAndGrid();
+                    });
                 </script>
-                
-                <div class="ad-wrap" id="lingmaoAd">
-                    <a class="ad-card" href="https://www.277sy.com/index.php/Rmiddle/down_ra/?appid=401&tgid=da0003500&type=1">
-                        <span class="ad-main">$adHeadline</span>
-                        <span class="ad-action">$adAction</span>
-                    </a>
-                    <button class="ad-toggle" onclick="toggleLandingAd(event)" aria-label="收合廣告">−</button>
-                </div>
               </main>
             </body>
             </html>
@@ -7921,8 +8545,8 @@ class MainActivity : LocalizedActivity() {
                 <meta name="viewport" content="width=device-width, initial-scale=1.0">
                 <style>
                     body {
-                        background-color: #121212;
-                        color: white;
+                        background-color: #1A1419;
+                        color: #FFF5F8;
                         font-family: Arial, sans-serif;
                         text-align: center;
                         padding: 40px 20px;
@@ -7933,51 +8557,51 @@ class MainActivity : LocalizedActivity() {
                         margin-bottom: 20px;
                     }
                     h1 {
-                        color: #FF6B6B;
+                        color: #FF8A9B;
                         margin-bottom: 15px;
                     }
                     p {
-                        color: #CCCCCC;
+                        color: #E2CCD5;
                         line-height: 1.6;
                         margin-bottom: 10px;
                     }
                     .url {
-                        background-color: #1E1E1E;
+                        background-color: #251C23;
                         padding: 10px;
-                        border-radius: 5px;
+                        border-radius: 10px;
                         word-break: break-all;
                         margin: 20px 0;
                         font-size: 14px;
-                        color: #888;
+                        color: #BFA6B2;
                     }
                     .button {
                         display: inline-block;
-                        background-color: #BB86FC;
-                        color: black;
+                        background-color: #F48FB1;
+                        color: #2B1420;
                         padding: 12px 30px;
                         margin: 10px 5px;
-                        border-radius: 8px;
+                        border-radius: 12px;
                         text-decoration: none;
                         font-weight: bold;
                     }
                     .button:active {
-                        background-color: #CF6FFF;
+                        background-color: #F8BBD0;
                     }
                     .suggestions {
                         text-align: left;
                         max-width: 400px;
                         margin: 30px auto;
-                        background-color: #1E1E1E;
+                        background-color: #251C23;
                         padding: 20px;
-                        border-radius: 10px;
+                        border-radius: 14px;
                     }
                     .suggestions h3 {
-                        color: #BB86FC;
+                        color: #F48FB1;
                         margin-top: 0;
                     }
                     .suggestions li {
                         margin: 10px 0;
-                        color: #CCCCCC;
+                        color: #E2CCD5;
                     }
                 </style>
             </head>

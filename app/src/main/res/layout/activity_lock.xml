@@ -4,7 +4,7 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#121212"
+    android:background="#1A1419"
     android:padding="24dp">
 
     <ImageView
@@ -17,13 +17,13 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
 
-    <TextView
+        <TextView
         android:id="@+id/tv_title"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="16dp"
         android:text="App Locked"
-        android:textColor="#FFFFFF"
+        android:textColor="#FFF5F8"
         android:textSize="24sp"
         android:textStyle="bold"
         app:layout_constraintEnd_toEndOf="parent"
@@ -87,17 +87,18 @@
             style="@style/PinButtonStyle"
             android:backgroundTint="#00000000"
             android:src="@android:drawable/ic_media_play"
-            app:tint="#BB86FC" />
+            app:tint="#F48FB1" />
 
     </GridLayout>
 
-    <Button
+    <com.google.android.material.button.MaterialButton
         android:id="@+id/btn_use_biometric"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="15dp"
         android:layout_marginBottom="32dp"
-        android:backgroundTint="#3700B3"
+        app:cornerRadius="16dp"
+        android:backgroundTint="#D85A87"
         android:text="Use Biometric"
         android:textColor="#FFFFFF"
         app:layout_constraintBottom_toBottomOf="parent"

@@ -1,26 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="#121212">
+    android:background="#1A1419">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:padding="10dp"
-        android:background="#1E1E1E">
+        android:background="#241A21">
 
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_unified_back"
+            style="@style/Widget.JAV.ToolbarButton"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+            android:layout_height="38dp"
             android:minHeight="0dp"
+            app:cornerRadius="12dp"
             android:text="← 返回"
-            android:textColor="#FFFFFF"
+            android:textColor="#FFF5F8"
             android:textSize="13sp"
-            android:backgroundTint="#333333" />
+            android:backgroundTint="#3A2B36" />
 
         <TextView
             android:layout_width="0dp"
@@ -28,33 +31,38 @@
             android:layout_weight="1"
             android:gravity="center"
             android:text="統一跨站搜尋"
-            android:textColor="#FFFFFF"
+            android:textColor="#FFF5F8"
             android:textSize="17sp"
             android:textStyle="bold" />
 
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_unified_stop"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+            android:layout_height="38dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
             android:minHeight="0dp"
+            app:cornerRadius="12dp"
             android:text="停止"
             android:textColor="#FFFFFF"
             android:textSize="12sp"
             android:visibility="gone"
-            android:backgroundTint="#7B1FA2" />
+            android:backgroundTint="#E05A6D" />
     </LinearLayout>
 
-    <Button
+    <com.google.android.material.button.MaterialButton
         android:id="@+id/btn_unified_run_mode"
         android:layout_width="match_parent"
         android:layout_height="44dp"
         android:layout_marginStart="10dp"
         android:layout_marginEnd="10dp"
+        android:layout_marginTop="4dp"
+        app:cornerRadius="12dp"
         android:text="流暢瀏覽 · 首頁優先"
         android:textAllCaps="false"
-        android:textSize="11sp"
-        android:textColor="#24152B"
-        android:backgroundTint="#9C6ADE" />
+        android:textSize="11.5sp"
+        android:textColor="#FFFFFF"
+        android:backgroundTint="#C94F7C" />
 
     <LinearLayout
         android:id="@+id/unified_query_controls"
@@ -71,7 +79,7 @@
             android:layout_width="0dp"
             android:layout_height="48dp"
             android:layout_weight="1"
-            android:backgroundTint="#BB86FC"
+            android:backgroundTint="#F48FB1"
             android:hint="輸入番號或關鍵字"
             android:inputType="text"
             android:imeOptions="actionSearch"
@@ -79,44 +87,54 @@
             android:maxLines="1"
             android:paddingStart="12dp"
             android:paddingEnd="12dp"
-            android:textColor="#FFFFFF"
-            android:textColorHint="#999999" />
+            android:textColor="#FFF5F8"
+            android:textColorHint="#9F8691" />
 
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_unified_search"
             android:layout_width="wrap_content"
-            android:layout_height="48dp"
+            android:layout_height="46dp"
             android:layout_marginStart="6dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
             android:minHeight="0dp"
+            app:cornerRadius="12dp"
             android:text="搜尋"
-            android:textColor="#24152B"
+            android:textColor="#2B1420"
+            android:textStyle="bold"
             android:textSize="13sp"
-            android:backgroundTint="#BB86FC" />
+            android:backgroundTint="#F48FB1" />
     </LinearLayout>
 
-    <Button
+    <com.google.android.material.button.MaterialButton
         android:id="@+id/btn_unified_query_mode"
+        style="@style/Widget.JAV.ToolbarButton"
         android:layout_width="match_parent"
         android:layout_height="38dp"
         android:layout_marginStart="10dp"
         android:layout_marginEnd="10dp"
+        android:layout_marginTop="4dp"
+        app:cornerRadius="12dp"
         android:text="查詢模式：自動辨識"
         android:textAllCaps="false"
         android:textSize="11sp"
-        android:textColor="#FFFFFF"
-        android:backgroundTint="#333333" />
+        android:textColor="#FFF5F8"
+        android:backgroundTint="#332631" />
 
-    <Button
+    <com.google.android.material.button.MaterialButton
         android:id="@+id/btn_unified_sort_mode"
+        style="@style/Widget.JAV.ToolbarButton"
         android:layout_width="match_parent"
         android:layout_height="38dp"
         android:layout_marginStart="10dp"
         android:layout_marginEnd="10dp"
+        android:layout_marginTop="4dp"
+        app:cornerRadius="12dp"
         android:text="排序：相關性"
         android:textAllCaps="false"
         android:textSize="11sp"
-        android:textColor="#FFFFFF"
-        android:backgroundTint="#333333" />
+        android:textColor="#FFF5F8"
+        android:backgroundTint="#332631" />
 
     <LinearLayout
         android:id="@+id/unified_selection_controls"
@@ -124,26 +142,31 @@
         android:layout_height="wrap_content"
         android:paddingStart="10dp"
         android:paddingEnd="10dp"
+        android:paddingTop="4dp"
         android:gravity="center_vertical">
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_unified_select_all"
+            style="@style/Widget.JAV.ToolbarButton"
             android:layout_width="wrap_content"
             android:layout_height="36dp"
             android:minHeight="0dp"
+            app:cornerRadius="10dp"
             android:text="全選網站"
             android:textSize="11sp"
-            android:textColor="#FFFFFF"
-            android:backgroundTint="#333333" />
-        <Button
+            android:textColor="#FFF5F8"
+            android:backgroundTint="#3A2B36" />
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_unified_clear_sites"
+            style="@style/Widget.JAV.ToolbarButton"
             android:layout_width="wrap_content"
             android:layout_height="36dp"
-            android:layout_marginStart="5dp"
+            android:layout_marginStart="6dp"
             android:minHeight="0dp"
+            app:cornerRadius="10dp"
             android:text="清除網站"
             android:textSize="11sp"
-            android:textColor="#FFFFFF"
-            android:backgroundTint="#333333" />
+            android:textColor="#FFF5F8"
+            android:backgroundTint="#3A2B36" />
     </LinearLayout>
 
     <HorizontalScrollView
@@ -166,26 +189,28 @@
         android:gravity="center_vertical"
         android:paddingStart="10dp"
         android:paddingEnd="10dp">
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_unified_toggle_controls"
             android:layout_width="0dp"
-            android:layout_height="48dp"
+            android:layout_height="46dp"
             android:layout_weight="1"
             android:minWidth="0dp"
             android:insetTop="4dp"
             android:insetBottom="4dp"
+            app:cornerRadius="12dp"
             android:text="收合設定與站點 ▴"
             android:textAllCaps="false"
             android:textSize="12sp"
-            android:textColor="#24152B"
-            android:backgroundTint="#BB86FC" />
+            android:textColor="#2B1420"
+            android:textStyle="bold"
+            android:backgroundTint="#F48FB1" />
         <Spinner
             android:id="@+id/spinner_unified_source"
             android:layout_width="128dp"
-            android:layout_height="48dp"
+            android:layout_height="46dp"
             android:layout_marginStart="8dp"
             android:contentDescription="篩選搜尋結果來源"
-            android:backgroundTint="#BB86FC" />
+            android:backgroundTint="#F48FB1" />
     </LinearLayout>
 
     <LinearLayout
@@ -193,27 +218,35 @@
         android:layout_height="wrap_content"
         android:paddingStart="10dp"
         android:paddingEnd="10dp">
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_unified_save_search"
             android:layout_width="0dp"
-            android:layout_height="48dp"
+            android:layout_height="44dp"
             android:layout_weight="1"
+            android:insetTop="4dp"
+            android:insetBottom="4dp"
+            app:cornerRadius="12dp"
             android:text="儲存搜尋"
             android:textSize="12sp"
             android:textAllCaps="false"
-            android:textColor="#24152B"
-            android:backgroundTint="#BB86FC" />
-        <Button
+            android:textColor="#2B1420"
+            android:textStyle="bold"
+            android:backgroundTint="#F48FB1" />
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_unified_saved_searches"
             android:layout_width="0dp"
-            android:layout_height="48dp"
+            android:layout_height="44dp"
             android:layout_weight="1"
             android:layout_marginStart="6dp"
+            android:insetTop="4dp"
+            android:insetBottom="4dp"
+            app:cornerRadius="12dp"
             android:text="已存搜尋"
             android:textSize="12sp"
             android:textAllCaps="false"
-            android:textColor="#24152B"
-            android:backgroundTint="#BB86FC" />
+            android:textColor="#2B1420"
+            android:textStyle="bold"
+            android:backgroundTint="#F8BBD0" />
     </LinearLayout>
     <TextView
         android:id="@+id/tv_unified_saved_notice"
@@ -222,7 +255,7 @@
         android:paddingStart="10dp"
         android:paddingEnd="10dp"
         android:textSize="11sp"
-        android:textColor="#FFCC80"
+        android:textColor="#FFCCBC"
         android:visibility="gone" />
 
     <TextView
@@ -232,9 +265,9 @@
         android:padding="8dp"
         android:gravity="center"
         android:text="輸入內容後按搜尋"
-        android:textColor="#BB86FC"
+        android:textColor="#F48FB1"
         android:textSize="12sp"
-        android:background="#1A1A1A" />
+        android:background="#221920" />
 
     <ProgressBar
         android:id="@+id/progress_unified"
@@ -242,36 +275,50 @@
         android:layout_width="match_parent"
         android:layout_height="4dp"
         android:indeterminate="true"
-        android:progressTint="#BB86FC"
+        android:progressTint="#F48FB1"
         android:visibility="gone" />
 
-    <Button
+    <com.google.android.material.button.MaterialButton
         android:id="@+id/btn_unified_continue_pages"
         android:layout_width="match_parent"
-        android:layout_height="48dp"
+        android:layout_height="46dp"
+        android:layout_marginStart="10dp"
+        android:layout_marginEnd="10dp"
+        app:cornerRadius="12dp"
         android:text="繼續抓取後續頁"
         android:textSize="12sp"
-        android:textColor="#24152B"
-        android:backgroundTint="#BB86FC"
+        android:textColor="#2B1420"
+        android:textStyle="bold"
+        android:backgroundTint="#F48FB1"
         android:visibility="gone" />
 
-    <Button
+    <com.google.android.material.button.MaterialButton
         android:id="@+id/btn_unified_copy_diagnostics"
+        style="@style/Widget.JAV.ToolbarButton"
         android:layout_width="match_parent"
         android:layout_height="36dp"
+        android:layout_marginStart="10dp"
+        android:layout_marginEnd="10dp"
+        android:layout_marginTop="4dp"
         android:minHeight="0dp"
         android:insetTop="0dp"
         android:insetBottom="0dp"
+        app:cornerRadius="10dp"
         android:text="複製診斷"
         android:textSize="11sp"
-        android:textColor="#FFFFFF"
-        android:backgroundTint="#333333" />
+        android:textColor="#FFF5F8"
+        android:backgroundTint="#332631" />
 
-    <Button
+    <com.google.android.material.button.MaterialButton
         android:id="@+id/btn_unified_resume"
         android:layout_width="match_parent"
         android:layout_height="40dp"
+        android:layout_marginStart="10dp"
+        android:layout_marginEnd="10dp"
+        app:cornerRadius="12dp"
         android:text="繼續未完成站點"
+        android:backgroundTint="#D85A87"
+        android:textColor="#FFFFFF"
         android:visibility="gone" />
 
     <ScrollView
@@ -293,7 +340,7 @@
         android:layout_height="wrap_content"
         android:padding="14dp"
         android:gravity="center"
-        android:textColor="#CCCCCC"
+        android:textColor="#D7BFC9"
         android:textSize="13sp"
         android:visibility="gone" />
 

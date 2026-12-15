@@ -1,11 +1,30 @@
 package com.example.javbrowser
 
 import android.annotation.SuppressLint
+import android.app.PictureInPictureParams
+import android.content.BroadcastReceiver
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.media.AudioManager
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import android.provider.Settings
+import android.util.Base64
+import android.util.Rational
+import android.view.PixelCopy
 import android.view.View
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
@@ -23,6 +42,9 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 class FullscreenInternalPlayerActivity : LocalizedActivity() {
@@ -64,9 +86,25 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
     private var orientationLockMode = "auto"
     @Volatile
     private var immersiveMode = false
+    @Volatile
+    private var playerBrightness = -1f
     private var telemetryLocal = false
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val telemetryStarted = java.util.concurrent.atomic.AtomicBoolean(false)
     private val telemetryFailed = java.util.concurrent.atomic.AtomicBoolean(false)
+    private var noisyReceiverRegistered = false
+    private val noisyAudioReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && ::webView.isInitialized) {
+                webView.post {
+                    webView.evaluateJavascript(
+                        "window.__javPauseForNoisyAudio && window.__javPauseForNoisyAudio();",
+                        null
+                    )
+                }
+            }
+        }
+    }
 
     private fun beginPlaybackTelemetry() {
         telemetryStarted.set(false)
@@ -108,13 +146,25 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
             WindowManager.LayoutParams.FLAG_FULLSCREEN
         )
         applyPlayerSystemUi()
+        if (!noisyReceiverRegistered) {
+            runCatching {
+                ContextCompat.registerReceiver(
+                    this,
+                    noisyAudioReceiver,
+                    IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                    ContextCompat.RECEIVER_NOT_EXPORTED
+                )
+                noisyReceiverRegistered = true
+            }
+        }
 
         val javratePlayer = intent.getStringExtra(EXTRA_JAVRATE_PLAYER)
         if (javratePlayer != null && JavrateStreams.isPlayer(javratePlayer)) {
             val loading = android.widget.TextView(this).apply {
                 text = "正在取得播放授權…"
-                setTextColor(android.graphics.Color.WHITE)
-                setBackgroundColor(android.graphics.Color.BLACK)
+                setTextColor(android.graphics.Color.parseColor("#FFF5F8"))
+                setBackgroundColor(android.graphics.Color.parseColor("#1A1419"))
+                textSize = 15f
                 gravity = android.view.Gravity.CENTER
             }
             setContentView(loading)
@@ -288,7 +338,38 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
         finish()
     }
 
+    override fun onPause() {
+        if (::webView.isInitialized) {
+            webView.evaluateJavascript(
+                "window.__javFlushResumePosition && window.__javFlushResumePosition();",
+                null
+            )
+        }
+        super.onPause()
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (::webView.isInitialized) {
+            webView.evaluateJavascript(
+                "window.__javSetPipMode && window.__javSetPipMode($isInPictureInPictureMode);",
+                null
+            )
+        }
+        if (!isInPictureInPictureMode) {
+            applyPlayerSystemUi()
+        }
+    }
+
     override fun onDestroy() {
+        if (noisyReceiverRegistered) {
+            runCatching { unregisterReceiver(noisyAudioReceiver) }
+            noisyReceiverRegistered = false
+        }
+        mainHandler.removeCallbacksAndMessages(null)
         javrateSession?.clearSubtitleListener()
         if (javrateLease != null) javrateLease?.release() else javrateSession?.close()
         javrateSession = null
@@ -309,7 +390,7 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
     }
 
     private fun applyPlayerSystemUi() {
-        window.navigationBarColor = android.graphics.Color.BLACK
+        window.navigationBarColor = android.graphics.Color.parseColor("#1A1419")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
         }
@@ -485,6 +566,201 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
         @JavascriptInterface
         fun log(message: String) {
             android.util.Log.i("INTERNAL_PLAYER", message)
+        }
+
+        @JavascriptInterface
+        fun isPipSupported(): Boolean {
+            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+        }
+
+        @JavascriptInterface
+        fun enterPip(): Boolean {
+            if (!isPipSupported() || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+            runOnUiThread {
+                runCatching {
+                    val params = PictureInPictureParams.Builder()
+                        .setAspectRatio(Rational(16, 9))
+                        .build()
+                    enterPictureInPictureMode(params)
+                }
+            }
+            return true
+        }
+
+        @JavascriptInterface
+        fun getBrightness(): Float {
+            if (playerBrightness in 0.02f..1.0f) return playerBrightness
+            val sys = runCatching {
+                Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
+            }.getOrDefault(128)
+            playerBrightness = (sys / 255f).coerceIn(0.02f, 1.0f)
+            return playerBrightness
+        }
+
+        @JavascriptInterface
+        fun setBrightness(value: Float): Float {
+            val clamped = value.coerceIn(0.02f, 1.0f)
+            playerBrightness = clamped
+            runOnUiThread {
+                val lp = window.attributes
+                lp.screenBrightness = clamped
+                window.attributes = lp
+            }
+            return clamped
+        }
+
+        @JavascriptInterface
+        fun getVolumeRatio(): Float {
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return 0.5f
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, max)
+            return cur.toFloat() / max.toFloat()
+        }
+
+        @JavascriptInterface
+        fun setVolumeRatio(ratio: Float): Float {
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return 0.5f
+            val clamped = ratio.coerceIn(0f, 1f)
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val target = Math.round(clamped * max).coerceIn(0, max)
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+            return target.toFloat() / max.toFloat()
+        }
+
+        @JavascriptInterface
+        fun getDeviceStatus(): String {
+            val timeStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+            val bm = getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+            val battery = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 } ?: -1
+            val charging = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                bm?.isCharging == true
+            } else {
+                false
+            }
+            return JSONObject()
+                .put("time", timeStr)
+                .put("battery", battery)
+                .put("charging", charging)
+                .toString()
+        }
+
+        @JavascriptInterface
+        fun getSavedPosition(): Double {
+            val key = PlaybackResumePolicy.normalizeKey(activePageUrl, activeVideoUrl)
+            return PlaybackPositionStore.getPosition(this@FullscreenInternalPlayerActivity, key)
+        }
+
+        @JavascriptInterface
+        fun savePosition(positionSec: Double, durationSec: Double) {
+            val key = PlaybackResumePolicy.normalizeKey(activePageUrl, activeVideoUrl)
+            PlaybackPositionStore.savePosition(this@FullscreenInternalPlayerActivity, key, positionSec, durationSec)
+        }
+
+        @JavascriptInterface
+        fun clearSavedPosition() {
+            val key = PlaybackResumePolicy.normalizeKey(activePageUrl, activeVideoUrl)
+            PlaybackPositionStore.clearPosition(this@FullscreenInternalPlayerActivity, key)
+        }
+
+        @JavascriptInterface
+        fun saveScreenshotBase64(dataUrl: String, label: String): Boolean {
+            return runCatching {
+                val base64Part = dataUrl.substringAfter("base64,", "")
+                if (base64Part.isBlank()) return false
+                val bytes = Base64.decode(base64Part, Base64.DEFAULT)
+                if (bytes.isEmpty()) return false
+                val saved = writeScreenshotBytesToGallery(bytes, label)
+                runOnUiThread {
+                    android.widget.Toast.makeText(
+                        this@FullscreenInternalPlayerActivity,
+                        if (saved) "已儲存影片截圖至相簿" else "截圖儲存失敗",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+                saved
+            }.getOrDefault(false)
+        }
+
+        @JavascriptInterface
+        fun captureNativeScreenshot(label: String) {
+            runOnUiThread {
+                if (isFinishing || isDestroyed || !::webView.isInitialized) return@runOnUiThread
+                val w = webView.width
+                val h = webView.height
+                if (w <= 0 || h <= 0) {
+                    webView.evaluateJavascript("window.__javRestoreAfterNativeShot && window.__javRestoreAfterNativeShot();", null)
+                    return@runOnUiThread
+                }
+                val finishRestore = { ok: Boolean ->
+                    webView.evaluateJavascript("window.__javRestoreAfterNativeShot && window.__javRestoreAfterNativeShot();", null)
+                    android.widget.Toast.makeText(
+                        this@FullscreenInternalPlayerActivity,
+                        if (ok) "已儲存影片截圖至相簿" else "截圖儲存失敗",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+                mainHandler.postDelayed({
+                    if (isFinishing || isDestroyed) return@postDelayed
+                    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        val loc = IntArray(2)
+                        webView.getLocationInWindow(loc)
+                        val rect = android.graphics.Rect(loc[0], loc[1], loc[0] + w, loc[1] + h)
+                        PixelCopy.request(window, rect, bmp, { copyResult ->
+                            if (copyResult == PixelCopy.SUCCESS) {
+                                val out = java.io.ByteArrayOutputStream()
+                                bmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                                val ok = writeScreenshotBytesToGallery(out.toByteArray(), label)
+                                bmp.recycle()
+                                finishRestore(ok)
+                            } else {
+                                bmp.recycle()
+                                finishRestore(false)
+                            }
+                        }, mainHandler)
+                    } else {
+                        val canvas = Canvas(bmp)
+                        webView.draw(canvas)
+                        val out = java.io.ByteArrayOutputStream()
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                        val ok = writeScreenshotBytesToGallery(out.toByteArray(), label)
+                        bmp.recycle()
+                        finishRestore(ok)
+                    }
+                }, 90L)
+            }
+        }
+    }
+
+    private fun writeScreenshotBytesToGallery(bytes: ByteArray, rawLabel: String): Boolean {
+        return try {
+            val safeName = rawLabel
+                .replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_")
+                .trim('_')
+                .take(36)
+                .ifBlank { "Video" }
+            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+            val fileName = "${safeName}_$stamp.jpg"
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/JAVBrowser")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+            }
+            val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+            contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: return false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                contentResolver.update(uri, values, null, null)
+            }
+            true
+        } catch (e: Exception) {
+            android.util.Log.w("INTERNAL_PLAYER", "writeScreenshotBytesToGallery failed", e)
+            false
         }
     }
 
@@ -883,9 +1159,9 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
             if (isLocalPlayback) "本地內建播放器：載入中" else "全螢幕內建播放器：載入中"
         }
         val closeLabel = if (uiEnglish) "Close" else "關閉"
-        val displayLabel = if (uiEnglish) "Display" else "畫面"
         val speedLabel = if (uiEnglish) "Speed" else "速度"
         val qualityLabel = if (uiEnglish) "Auto" else "自動"
+        val downloadNameJson = JSONObject.quote(intent.getStringExtra(EXTRA_DOWNLOAD_NAME) ?: "video")
         val qualitySelectorHtml = if (enableQualitySelector) {
             "<select id=\"quality\" title=\"${if (uiEnglish) "Resolution" else "解析度"}\">" +
                 "<option value=\"\">$qualityLabel</option></select>"
@@ -941,7 +1217,7 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   width: 100%;
                   height: 100%;
                   background: #000;
-                  color: #fff;
+                  color: #FFF5F8;
                   overflow: hidden;
                   font-family: sans-serif;
                 }
@@ -961,7 +1237,7 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   justify-content: space-between;
                   gap: 8px;
                   padding: 10px 12px;
-                  background: linear-gradient(to bottom, rgba(0, 0, 0, .72), rgba(0, 0, 0, 0));
+                  background: linear-gradient(to bottom, rgba(26, 20, 25, .86), rgba(26, 20, 25, 0));
                   font-size: 13px;
                   z-index: 2;
                 }
@@ -971,59 +1247,228 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   overflow: hidden;
                   white-space: nowrap;
                   text-overflow: ellipsis;
+                  color: #FFF5F8;
+                  text-shadow: 0 1px 3px rgba(0, 0, 0, .85);
                 }
                 #top-actions {
                   display: flex;
-                  flex-wrap: wrap;
+                  flex-wrap: nowrap;
+                  align-items: center;
                   justify-content: flex-end;
-                  max-width: 100%;
                   gap: 6px;
                   flex: 0 0 auto;
                 }
-                #display-settings-wrap {
-                  position: relative;
-                }
-                #display-settings {
-                  min-width: 54px;
-                  padding: 0 9px;
-                }
-                #display-menu {
-                  position: absolute;
-                  right: 0;
-                  top: calc(100% + 6px);
-                  display: none;
-                  flex-direction: column;
-                  gap: 6px;
-                  width: 190px;
-                  padding: 8px;
-                  border: 1px solid rgba(255, 255, 255, .2);
-                  border-radius: 12px;
-                  background: rgba(16, 16, 16, .96);
-                  box-shadow: 0 5px 20px rgba(0, 0, 0, .55);
-                }
-                #display-menu.open {
-                  display: flex;
-                }
-                #display-menu button {
-                  width: 100%;
-                  padding: 0 12px;
-                  border-radius: 8px;
-                  text-align: left;
+                #device-status {
+                  flex: 0 0 auto;
+                  padding: 3px 8px;
+                  border-radius: 999px;
+                  border: 1px solid rgba(244, 143, 177, .24);
+                  background: rgba(37, 28, 35, .72);
+                  color: #F8BBD0;
+                  font-size: 11px;
+                  font-weight: 600;
+                  font-variant-numeric: tabular-nums;
                   white-space: nowrap;
                 }
-                #display-menu button.active {
-                  background: #8b00ff;
+                #more-backdrop {
+                  position: absolute;
+                  inset: 0;
+                  display: none;
+                  background: rgba(0, 0, 0, .32);
+                  z-index: 11;
+                }
+                #more-backdrop.open {
+                  display: block;
+                }
+                #more-drawer {
+                  position: absolute;
+                  right: 0;
+                  top: 0;
+                  bottom: 0;
+                  width: min(82vw, 310px);
+                  display: flex;
+                  flex-direction: column;
+                  gap: 10px;
+                  padding: 14px 12px 18px;
+                  box-sizing: border-box;
+                  overflow-y: auto;
+                  transform: translateX(104%);
+                  transition: transform .2s ease;
+                  border-left: 1px solid rgba(244, 143, 177, .35);
+                  border-radius: 16px 0 0 16px;
+                  background: rgba(37, 28, 35, .96);
+                  backdrop-filter: blur(14px);
+                  box-shadow: -6px 0 24px rgba(0, 0, 0, .6);
+                  z-index: 12;
+                }
+                #more-drawer.open {
+                  transform: translateX(0);
+                }
+                .drawer-header {
+                  display: flex;
+                  align-items: center;
+                  justify-content: space-between;
+                  padding-bottom: 8px;
+                  border-bottom: 1px solid rgba(244, 143, 177, .18);
+                  color: #F8BBD0;
+                  font-size: 14px;
+                  font-weight: 700;
+                }
+                .drawer-section-title {
+                  color: #D7BFC9;
+                  font-size: 11px;
+                  font-weight: 700;
+                  margin-top: 2px;
+                }
+                .drawer-row {
+                  display: flex;
+                  flex-wrap: wrap;
+                  gap: 6px;
+                }
+                .drawer-btn {
+                  flex: 1 1 auto;
+                  min-height: 36px;
+                  padding: 0 10px;
+                  border-radius: 10px;
+                  border: 1px solid rgba(244, 143, 177, .24);
+                  background: rgba(51, 38, 49, .86);
+                  color: #FFF5F8;
+                  font-size: 12.5px;
+                  font-weight: 600;
+                  text-align: center;
+                  white-space: nowrap;
+                }
+                .drawer-btn.active {
+                  background: #D85A87;
+                  border-color: #F8BBD0;
+                  color: #FFF5F8;
+                  font-weight: 700;
+                }
+                .drawer-col {
+                  display: flex;
+                  flex-direction: column;
+                  gap: 6px;
+                }
+                .drawer-col .drawer-btn {
+                  width: 100%;
+                  text-align: left;
+                  padding: 0 12px;
                 }
                 .loop-point {
-                  width: 40px;
-                  padding: 0;
-                  border: 1px solid rgba(255, 255, 255, .28);
+                  min-width: 44px;
+                  padding: 0 8px;
+                  border: 1px solid rgba(244, 143, 177, .32);
                   font-weight: 800;
                 }
                 .loop-point.active {
-                  border-color: #c57bff;
-                  background: #8b00ff;
-                  box-shadow: 0 0 0 2px rgba(139, 0, 255, .22);
+                  border-color: #F8BBD0;
+                  background: #D85A87;
+                  box-shadow: 0 0 0 2px rgba(216, 90, 135, .32);
+                }
+                #gesture-hud {
+                  position: absolute;
+                  left: 50%;
+                  top: 46%;
+                  transform: translate(-50%, -50%);
+                  display: none;
+                  flex-direction: column;
+                  align-items: center;
+                  gap: 6px;
+                  min-width: 150px;
+                  padding: 10px 16px;
+                  border: 1px solid rgba(244, 143, 177, .45);
+                  border-radius: 14px;
+                  background: rgba(37, 28, 35, .9);
+                  backdrop-filter: blur(10px);
+                  box-shadow: 0 4px 20px rgba(0, 0, 0, .55);
+                  color: #FFF5F8;
+                  pointer-events: none;
+                  z-index: 8;
+                }
+                #gesture-hud-text {
+                  font-size: 16px;
+                  font-weight: 700;
+                  white-space: nowrap;
+                }
+                #gesture-hud-sub {
+                  font-size: 12px;
+                  color: #F8BBD0;
+                  display: none;
+                  white-space: nowrap;
+                }
+                #gesture-hud-bar-wrap {
+                  width: 128px;
+                  height: 5px;
+                  border-radius: 999px;
+                  background: rgba(255, 255, 255, .18);
+                  overflow: hidden;
+                  display: none;
+                }
+                #gesture-hud-bar {
+                  width: 50%;
+                  height: 100%;
+                  background: linear-gradient(90deg, #F48FB1, #D85A87);
+                  border-radius: 999px;
+                }
+                #zoom-reset-pill {
+                  position: absolute;
+                  left: 50%;
+                  top: 56px;
+                  transform: translateX(-50%);
+                  display: none;
+                  min-height: 30px;
+                  padding: 0 12px;
+                  border: 1px solid rgba(244, 143, 177, .5);
+                  border-radius: 999px;
+                  background: rgba(37, 28, 35, .88);
+                  color: #F8BBD0;
+                  font-size: 12px;
+                  font-weight: 700;
+                  z-index: 7;
+                }
+                #unlock-pill {
+                  position: absolute;
+                  left: 16px;
+                  top: 50%;
+                  transform: translateY(-50%);
+                  display: none;
+                  min-height: 40px;
+                  padding: 0 14px;
+                  border: 1px solid rgba(244, 143, 177, .65);
+                  border-radius: 999px;
+                  background: rgba(37, 28, 35, .92);
+                  color: #FFF5F8;
+                  font-size: 13px;
+                  font-weight: 700;
+                  box-shadow: 0 4px 16px rgba(0, 0, 0, .55);
+                  z-index: 14;
+                }
+                #resume-toast {
+                  position: absolute;
+                  left: 14px;
+                  bottom: 132px;
+                  display: none;
+                  align-items: center;
+                  gap: 8px;
+                  padding: 6px 10px 6px 12px;
+                  border: 1px solid rgba(244, 143, 177, .45);
+                  border-radius: 999px;
+                  background: rgba(37, 28, 35, .92);
+                  backdrop-filter: blur(8px);
+                  color: #FFF5F8;
+                  font-size: 12.5px;
+                  box-shadow: 0 3px 14px rgba(0, 0, 0, .48);
+                  z-index: 7;
+                }
+                #resume-restart-btn {
+                  min-height: 28px;
+                  padding: 0 10px;
+                  border: 1px solid rgba(248, 187, 208, .55);
+                  border-radius: 999px;
+                  background: #D85A87;
+                  color: #FFF5F8;
+                  font-size: 12px;
+                  font-weight: 700;
                 }
                 #video {
                   position: absolute;
@@ -1047,10 +1492,11 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   min-width: 112px;
                   min-height: 52px;
                   padding: 0 18px;
-                  border: 1px solid rgba(255, 255, 255, .3);
+                  border: 1px solid rgba(244, 143, 177, .45);
                   border-radius: 999px;
-                  background: rgba(12, 12, 12, .72);
-                  color: #fff;
+                  background: rgba(37, 28, 35, .88);
+                  backdrop-filter: blur(8px);
+                  color: #FFF5F8;
                   font-size: 18px;
                   font-weight: 700;
                   box-shadow: 0 4px 18px rgba(0, 0, 0, .5);
@@ -1064,7 +1510,7 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                 #press-hold-seek-time {
                   display: none;
                   margin-top: 5px;
-                  color: rgba(255, 255, 255, .78);
+                  color: #F8BBD0;
                   font-size: 13px;
                   font-weight: 500;
                   line-height: 1.2;
@@ -1080,26 +1526,37 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   align-items: center;
                   gap: 9px;
                   padding: 12px 14px 14px;
-                  background: linear-gradient(to top, rgba(0, 0, 0, .88), rgba(0, 0, 0, .12));
+                  background: linear-gradient(to top, rgba(26, 20, 25, .94), rgba(26, 20, 25, .18));
                   z-index: 2;
                 }
                 button, select {
                   min-height: 40px;
                   border-radius: 999px;
-                  border: 0;
-                  background: rgba(20, 20, 20, .78);
-                  color: #fff;
+                  border: 1px solid rgba(244, 143, 177, .24);
+                  background: rgba(51, 38, 49, .84);
+                  backdrop-filter: blur(8px);
+                  color: #FFF5F8;
                   font-size: 14px;
                   padding: 0 12px;
                 }
+                select option {
+                  background: #251C23;
+                  color: #FFF5F8;
+                }
+                #close {
+                  background: rgba(216, 90, 135, .9);
+                  border-color: rgba(248, 187, 208, .52);
+                  color: #FFF5F8;
+                  font-weight: 700;
+                }
                 #play {
-                  background: #8b00ff;
+                  background: linear-gradient(135deg, #E8709B, #D85A87);
                   width: 54px;
                   height: 54px;
                   min-width: 54px;
                   padding: 0;
-                  border: 2px solid rgba(255, 255, 255, .82);
-                  box-shadow: 0 3px 12px rgba(0, 0, 0, .5);
+                  border: 2px solid rgba(248, 187, 208, .88);
+                  box-shadow: 0 4px 16px rgba(216, 90, 135, .45);
                   font-size: 22px;
                   line-height: 1;
                 }
@@ -1116,7 +1573,7 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   width: 100%;
                   height: 26px;
                   margin: 0;
-                  accent-color: #8b00ff;
+                  accent-color: #E8709B;
                 }
                 #tip-marker-track {
                   position: absolute;
@@ -1149,9 +1606,9 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   width: 8px;
                   height: 8px;
                   transform: translateX(-50%) rotate(45deg);
-                  border: 1px solid rgba(255, 248, 225, .92);
+                  border: 1px solid rgba(255, 245, 248, .92);
                   border-radius: 1px;
-                  background: #ff9800;
+                  background: #F3B786;
                   box-shadow: 0 1px 3px rgba(0, 0, 0, .72);
                 }
                 .tip-marker::after {
@@ -1162,14 +1619,14 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   width: 1px;
                   height: 8px;
                   transform: translateX(-50%);
-                  background: rgba(255, 183, 77, .9);
+                  background: rgba(243, 183, 134, .9);
                 }
                 .tip-marker.selected::before {
                   width: 11px;
                   height: 11px;
                   bottom: 7px;
-                  background: #ffc107;
-                  border-color: #fff8e1;
+                  background: #FFD97D;
+                  border-color: #FFF5F8;
                 }
                 #tip-message {
                   position: absolute;
@@ -1180,10 +1637,10 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   gap: 6px;
                   max-width: min(72vw, 560px);
                   padding: 8px 9px 8px 11px;
-                  border: 1px solid rgba(255, 183, 77, .34);
-                  border-radius: 9px;
-                  background: rgba(18, 18, 18, .82);
-                  color: #f5f5f5;
+                  border: 1px solid rgba(244, 143, 177, .35);
+                  border-radius: 12px;
+                  background: rgba(37, 28, 35, .95);
+                  color: #FFF5F8;
                   font-size: 13px;
                   line-height: 1.4;
                   box-shadow: 0 2px 8px rgba(0, 0, 0, .34);
@@ -1202,10 +1659,10 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   min-width: 58px;
                   min-height: 30px;
                   padding: 0 9px;
-                  border: 1px solid rgba(255, 183, 77, .52);
+                  border: 1px solid rgba(244, 143, 177, .55);
                   border-radius: 999px;
-                  background: rgba(255, 152, 0, .22);
-                  color: #ffe0b2;
+                  background: rgba(216, 90, 135, .28);
+                  color: #FFF5F8;
                   font-size: 12px;
                   font-weight: 700;
                   line-height: 30px;
@@ -1222,11 +1679,11 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   min-height: 44px;
                   padding: 0 10px 0 8px;
                   transform: translateY(-50%);
-                  border: 1px solid rgba(255, 183, 77, .58);
+                  border: 1px solid rgba(244, 143, 177, .55);
                   border-left: 0;
                   border-radius: 0 13px 13px 0;
-                  background: rgba(24, 20, 15, .9);
-                  color: #ffcc80;
+                  background: rgba(37, 28, 35, .92);
+                  color: #F8BBD0;
                   font-size: 12px;
                   font-weight: 700;
                   box-shadow: 2px 2px 10px rgba(0, 0, 0, .42);
@@ -1250,10 +1707,10 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   overflow: hidden;
                   transform: translateX(-104%);
                   transition: transform .2s ease;
-                  border: 1px solid rgba(255, 183, 77, .34);
+                  border: 1px solid rgba(244, 143, 177, .35);
                   border-left: 0;
                   border-radius: 0 14px 14px 0;
-                  background: rgba(15, 15, 15, .96);
+                  background: rgba(37, 28, 35, .95);
                   box-shadow: 5px 0 22px rgba(0, 0, 0, .55);
                   z-index: 10;
                 }
@@ -1266,8 +1723,8 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   gap: 8px;
                   flex: 0 0 auto;
                   padding: 10px 10px 9px 14px;
-                  border-bottom: 1px solid rgba(255, 255, 255, .11);
-                  color: #ffcc80;
+                  border-bottom: 1px solid rgba(244, 143, 177, .16);
+                  color: #F8BBD0;
                   font-size: 14px;
                   font-weight: 700;
                 }
@@ -1280,9 +1737,9 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   min-width: 36px;
                   min-height: 34px;
                   padding: 0;
-                  border: 1px solid rgba(255, 255, 255, .18);
+                  border: 1px solid rgba(244, 143, 177, .28);
                   border-radius: 9px;
-                  color: #fff;
+                  color: #FFF5F8;
                   font-size: 18px;
                   line-height: 34px;
                 }
@@ -1301,23 +1758,24 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   width: 100%;
                   min-height: 50px;
                   padding: 9px 13px;
+                  border: 0;
                   border-radius: 0;
-                  border-bottom: 1px solid rgba(255, 255, 255, .07);
+                  border-bottom: 1px solid rgba(244, 143, 177, .09);
                   background: transparent;
                   text-align: left;
                 }
                 .tip-list-item.selected {
-                  background: rgba(255, 152, 0, .17);
+                  background: rgba(216, 90, 135, .24);
                 }
                 .tip-list-time {
-                  color: #ffb74d;
+                  color: #F48FB1;
                   font-size: 12px;
                   font-variant-numeric: tabular-nums;
                   line-height: 1.4;
                 }
                 .tip-list-message {
                   min-width: 0;
-                  color: #f2f2f2;
+                  color: #FFF5F8;
                   font-size: 13px;
                   line-height: 1.4;
                   overflow-wrap: anywhere;
@@ -1338,8 +1796,8 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   top: 0;
                   height: 5px;
                   border-radius: 999px;
-                  background: linear-gradient(90deg, rgba(255, 179, 0, .34), rgba(255, 109, 0, .34));
-                  box-shadow: 0 0 4px rgba(255, 145, 0, .38);
+                  background: linear-gradient(90deg, rgba(244, 143, 177, .48), rgba(224, 122, 104, .48));
+                  box-shadow: 0 0 4px rgba(216, 90, 135, .42);
                 }
                 .ab-loop-marker {
                   position: absolute;
@@ -1347,10 +1805,10 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   width: 13px;
                   height: 13px;
                   transform: translate(-50%, -50%);
-                  border: 2px solid rgba(255, 243, 224, .82);
+                  border: 2px solid #FFF5F8;
                   border-radius: 50%;
-                  background: rgba(255, 133, 0, .64);
-                  box-shadow: 0 0 5px rgba(255, 145, 0, .58);
+                  background: rgba(216, 90, 135, .82);
+                  box-shadow: 0 0 5px rgba(216, 90, 135, .6);
                 }
                 .ab-loop-marker::after {
                   content: attr(data-label);
@@ -1360,8 +1818,8 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   transform: translateX(-50%);
                   padding: 1px 4px;
                   border-radius: 4px;
-                  background: rgba(118, 53, 0, .76);
-                  color: #fff3e0;
+                  background: rgba(173, 62, 104, .88);
+                  color: #FFF5F8;
                   font-size: 10px;
                   font-weight: 800;
                   line-height: 14px;
@@ -1373,7 +1831,7 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   height: 63px;
                   display: none;
                   transform: translateX(-50%);
-                  border: 2px solid rgba(255, 145, 0, .78);
+                  border: 2px solid rgba(244, 143, 177, .85);
                   border-radius: 7px;
                   background-color: #080808;
                   background-repeat: no-repeat;
@@ -1390,8 +1848,8 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   min-width: 16px;
                   padding: 1px 3px;
                   border-radius: 4px;
-                  background: rgba(118, 53, 0, .8);
-                  color: #fff3e0;
+                  background: rgba(173, 62, 104, .88);
+                  color: #FFF5F8;
                   font-size: 10px;
                   font-weight: 800;
                   line-height: 14px;
@@ -1406,8 +1864,8 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   transform: translateX(-50%);
                   display: none;
                   overflow: hidden;
-                  border: 2px solid rgba(255, 255, 255, .92);
-                  border-radius: 8px;
+                  border: 2px solid rgba(248, 187, 208, .9);
+                  border-radius: 10px;
                   background: #000;
                   box-shadow: 0 4px 16px rgba(0, 0, 0, .72);
                   pointer-events: none;
@@ -1430,9 +1888,9 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   right: 5px;
                   bottom: 4px;
                   padding: 2px 5px;
-                  border-radius: 4px;
-                  background: rgba(0, 0, 0, .76);
-                  color: #fff;
+                  border-radius: 6px;
+                  background: rgba(26, 20, 25, .86);
+                  color: #FFF5F8;
                   font-size: 12px;
                   font-weight: bold;
                 }
@@ -1440,7 +1898,7 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   flex: 1;
                   min-width: 110px;
                   font-size: 13px;
-                  color: #fff;
+                  color: #FFF5F8;
                   text-align: left;
                   text-shadow: 0 1px 2px #000;
                 }
@@ -1461,8 +1919,9 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                 .seek-button {
                   min-width: 0;
                   padding: 0 7px;
-                  background: rgba(18, 18, 18, .8);
-                  border: 1px solid rgba(255, 255, 255, .22);
+                  background: rgba(51, 38, 49, .84);
+                  border: 1px solid rgba(244, 143, 177, .26);
+                  color: #FFF5F8;
                   font-size: 13px;
                   font-weight: 600;
                   white-space: nowrap;
@@ -1506,15 +1965,18 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   height: 40px;
                   padding-left: 11px;
                   border-radius: 999px;
-                  background: rgba(20, 20, 20, .78);
-                  color: rgba(255, 255, 255, .72);
+                  border: 1px solid rgba(244, 143, 177, .26);
+                  background: rgba(51, 38, 49, .84);
+                  color: #D7BFC9;
                   font-size: 12px;
                 }
                 #speed {
                   min-width: 62px;
                   padding: 0 10px 0 6px;
+                  border: 0;
                   background: transparent;
-                  color: #fff;
+                  backdrop-filter: none;
+                  color: #FFF5F8;
                   font-weight: 700;
                 }
                 #speed-menu {
@@ -1525,9 +1987,9 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   grid-template-columns: repeat(4, 48px);
                   gap: 5px;
                   padding: 7px;
-                  border: 1px solid rgba(255, 255, 255, .2);
-                  border-radius: 12px;
-                  background: rgba(12, 12, 12, .78);
+                  border: 1px solid rgba(244, 143, 177, .32);
+                  border-radius: 14px;
+                  background: rgba(37, 28, 35, .94);
                   box-shadow: 0 6px 24px rgba(0, 0, 0, .58);
                   backdrop-filter: blur(10px);
                   z-index: 8;
@@ -1540,12 +2002,15 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   min-height: 34px;
                   padding: 0 5px;
                   border-radius: 8px;
-                  background: rgba(255, 255, 255, .1);
+                  background: rgba(51, 38, 49, .88);
+                  border: 1px solid rgba(244, 143, 177, .18);
                   font-size: 12px;
                 }
                 #speed-menu button.active {
-                  background: #8b00ff;
-                  color: #fff;
+                  background: #D85A87;
+                  border-color: #F8BBD0;
+                  color: #FFF5F8;
+                  font-weight: 700;
                 }
                 @media (max-width: 480px) {
                   #controls {
@@ -1591,8 +2056,8 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                     padding: 5px max(10px, env(safe-area-inset-right)) 6px max(10px, env(safe-area-inset-left));
                   }
                   html:not(.max-picture) #controls {
-                    background: #080808;
-                    border-top: 1px solid rgba(255, 255, 255, .12);
+                    background: #1A1419;
+                    border-top: 1px solid rgba(244, 143, 177, .22);
                   }
                   #progress-wrap {
                     grid-column: 1 / -1;
@@ -1661,12 +2126,12 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                 #seek-zone-left {
                   left: 0;
                   transform-origin: left center;
-                  background: radial-gradient(ellipse at 0% 50%, rgba(255,255,255,.28) 0%, rgba(255,255,255,.12) 40%, rgba(255,255,255,.04) 64%, transparent 84%);
+                  background: radial-gradient(ellipse at 0% 50%, rgba(248, 187, 208, .28) 0%, rgba(248, 187, 208, .12) 40%, rgba(248, 187, 208, .04) 64%, transparent 84%);
                 }
                 #seek-zone-right {
                   right: 0;
                   transform-origin: right center;
-                  background: radial-gradient(ellipse at 100% 50%, rgba(255,255,255,.28) 0%, rgba(255,255,255,.12) 40%, rgba(255,255,255,.04) 64%, transparent 84%);
+                  background: radial-gradient(ellipse at 100% 50%, rgba(248, 187, 208, .28) 0%, rgba(248, 187, 208, .12) 40%, rgba(248, 187, 208, .04) 64%, transparent 84%);
                 }
                 .seek-zone-feedback.flash {
                   animation: seek-zone-flash .38s ease-out;
@@ -1676,11 +2141,25 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   38% { opacity: .62; }
                   100% { opacity: 0; transform: scaleX(1.02); }
                 }
-                html.clean-view #video { height: 100%; }
+                html.clean-view #video, html.screen-locked #video, html.pip-mode #video { height: 100%; }
                 html.clean-view #top, html.clean-view #controls,
                 html.clean-view #tip-message, html.clean-view #tip-list-toggle,
                 html.clean-view #tip-list-drawer, html.clean-view #tip-list-backdrop,
-                html.clean-view #press-hold-speed, html.clean-view .seek-zone-feedback {
+                html.clean-view #press-hold-speed, html.clean-view .seek-zone-feedback,
+                html.clean-view #more-drawer, html.clean-view #more-backdrop,
+                html.screen-locked #top, html.screen-locked #controls,
+                html.screen-locked #tip-message, html.screen-locked #tip-list-toggle,
+                html.screen-locked #tip-list-drawer, html.screen-locked #tip-list-backdrop,
+                html.screen-locked #press-hold-speed, html.screen-locked .seek-zone-feedback,
+                html.screen-locked #more-drawer, html.screen-locked #more-backdrop,
+                html.screen-locked #zoom-reset-pill, html.screen-locked #resume-toast,
+                html.pip-mode #top, html.pip-mode #controls,
+                html.pip-mode #tip-message, html.pip-mode #tip-list-toggle,
+                html.pip-mode #tip-list-drawer, html.pip-mode #tip-list-backdrop,
+                html.pip-mode #press-hold-speed, html.pip-mode .seek-zone-feedback,
+                html.pip-mode #more-drawer, html.pip-mode #more-backdrop,
+                html.pip-mode #gesture-hud, html.pip-mode #zoom-reset-pill,
+                html.pip-mode #unlock-pill, html.pip-mode #resume-toast {
                   visibility: hidden;
                   pointer-events: none;
                 }
@@ -1690,19 +2169,12 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
               <div id="wrap">
                 <div id="top">
                   <div id="status">$playerStatus</div>
+                  <span id="device-status">--:--</span>
                   <div id="top-actions">
                     $downloadButtonHtml
-                    <button id="loop-a" class="loop-point" type="button" title="${if (uiEnglish) "Set or clear loop point A" else "設定或清除循環 A 點"}">A</button>
-                    <button id="loop-b" class="loop-point" type="button" title="${if (uiEnglish) "Set or clear loop point B" else "設定或清除循環 B 點"}">B</button>
-                    <button id="orientation" title="自動旋轉">🔓</button>
-                    <div id="display-settings-wrap">
-                      <button id="display-settings" type="button" title="${if (uiEnglish) "Player display settings" else "播放器畫面設定"}">$displayLabel</button>
-                      <div id="display-menu">
-                        <button id="picture-mode" type="button"></button>
-                        <button id="immersive-mode" type="button"></button>
-                      </div>
-                    </div>
-                    <button id="clean-view" type="button" title="${if (uiEnglish) "Hide controls; tap the picture to restore" else "隱藏控制介面，點畫面恢復"}">${if (uiEnglish) "Hide UI" else "純畫面"}</button>
+                    <button id="lock-btn" type="button" title="${if (uiEnglish) "Lock controls" else "防誤觸鎖定"}">🔒</button>
+                    <button id="pip-btn" type="button" title="${if (uiEnglish) "Picture in picture" else "畫中畫小窗"}">⧉</button>
+                    <button id="more-btn" type="button" title="${if (uiEnglish) "More tools" else "更多設定"}">⋯</button>
                     <button id="close">$closeLabel</button>
                   </div>
                 </div>
@@ -1711,6 +2183,45 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   <div id="press-hold-speed-main">▶▶ ${pressHoldPlaybackRateText}x</div>
                   <div id="press-hold-seek-time"></div>
                 </div>
+                <div id="gesture-hud">
+                  <div id="gesture-hud-text"></div>
+                  <div id="gesture-hud-sub"></div>
+                  <div id="gesture-hud-bar-wrap"><div id="gesture-hud-bar"></div></div>
+                </div>
+                <button id="zoom-reset-pill" type="button"></button>
+                <button id="unlock-pill" type="button">${if (uiEnglish) "🔒 Locked · Tap to unlock" else "🔒 畫面已鎖定 · 點此解鎖"}</button>
+                <div id="resume-toast">
+                  <span id="resume-toast-text"></span>
+                  <button id="resume-restart-btn" type="button">${if (uiEnglish) "Restart" else "重頭看"}</button>
+                </div>
+                <div id="more-backdrop"></div>
+                <aside id="more-drawer" aria-hidden="true">
+                  <div class="drawer-header">
+                    <span>${if (uiEnglish) "Player Settings" else "播放器工具與設定"}</span>
+                    <button id="more-close" class="drawer-btn" type="button" style="flex:0 0 auto;min-height:32px;padding:0 10px;">✕</button>
+                  </div>
+                  <div class="drawer-section-title">${if (uiEnglish) "Aspect & Zoom" else "畫面比例與縮放"}</div>
+                  <div class="drawer-row">
+                    <button type="button" class="drawer-btn aspect-btn active" data-fit="contain">${if (uiEnglish) "Fit" else "適應"}</button>
+                    <button type="button" class="drawer-btn aspect-btn" data-fit="cover">${if (uiEnglish) "Crop Fill" else "滿版裁切"}</button>
+                    <button type="button" class="drawer-btn aspect-btn" data-fit="fill">${if (uiEnglish) "Stretch" else "拉伸"}</button>
+                    <button id="zoom-reset-btn" type="button" class="drawer-btn">${if (uiEnglish) "Reset 1x" else "還原 1x"}</button>
+                  </div>
+                  <div class="drawer-section-title">${if (uiEnglish) "Tools & A-B Loop" else "截圖、單片循環與 A-B 區間"}</div>
+                  <div class="drawer-row">
+                    <button id="loop-a" class="drawer-btn loop-point" type="button">A 點</button>
+                    <button id="loop-b" class="drawer-btn loop-point" type="button">B 點</button>
+                    <button id="loop-single" class="drawer-btn" type="button">${if (uiEnglish) "Loop Off" else "🔁 循環：關"}</button>
+                    <button id="screenshot-btn" class="drawer-btn" type="button">${if (uiEnglish) "📷 Snapshot" else "📷 截圖"}</button>
+                  </div>
+                  <div class="drawer-section-title">${if (uiEnglish) "Display & Orientation" else "顯示模式與螢幕方向"}</div>
+                  <div class="drawer-col">
+                    <button id="orientation" class="drawer-btn" type="button" title="自動旋轉">🔓 自動旋轉</button>
+                    <button id="picture-mode" class="drawer-btn" type="button"></button>
+                    <button id="immersive-mode" class="drawer-btn" type="button"></button>
+                    <button id="clean-view" class="drawer-btn" type="button">${if (uiEnglish) "Hide UI (Tap to restore)" else "純畫面模式（點畫面恢復）"}</button>
+                  </div>
+                </aside>
                 <div id="seek-zone-left" class="seek-zone-feedback"></div>
                 <div id="seek-zone-right" class="seek-zone-feedback"></div>
                 <div id="tip-message" role="status" aria-live="polite">
@@ -1815,10 +2326,29 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   var time = document.getElementById('time');
                   var mute = document.getElementById('mute');
                   var orientation = document.getElementById('orientation');
-                  var displaySettings = document.getElementById('display-settings');
-                  var displayMenu = document.getElementById('display-menu');
                   var pictureModeButton = document.getElementById('picture-mode');
                   var immersiveModeButton = document.getElementById('immersive-mode');
+                  var deviceStatus = document.getElementById('device-status');
+                  var lockBtn = document.getElementById('lock-btn');
+                  var pipBtn = document.getElementById('pip-btn');
+                  var moreBtn = document.getElementById('more-btn');
+                  var moreDrawer = document.getElementById('more-drawer');
+                  var moreBackdrop = document.getElementById('more-backdrop');
+                  var moreClose = document.getElementById('more-close');
+                  var gestureHud = document.getElementById('gesture-hud');
+                  var gestureHudText = document.getElementById('gesture-hud-text');
+                  var gestureHudSub = document.getElementById('gesture-hud-sub');
+                  var gestureHudBarWrap = document.getElementById('gesture-hud-bar-wrap');
+                  var gestureHudBar = document.getElementById('gesture-hud-bar');
+                  var zoomResetPill = document.getElementById('zoom-reset-pill');
+                  var zoomResetBtn = document.getElementById('zoom-reset-btn');
+                  var unlockPill = document.getElementById('unlock-pill');
+                  var resumeToast = document.getElementById('resume-toast');
+                  var resumeToastText = document.getElementById('resume-toast-text');
+                  var resumeRestartBtn = document.getElementById('resume-restart-btn');
+                  var loopSingleBtn = document.getElementById('loop-single');
+                  var screenshotBtn = document.getElementById('screenshot-btn');
+                  var downloadLabelBase = $downloadNameJson;
                   var quality = document.getElementById('quality');
                   var episodeSelector = document.getElementById('episode');
                   var loopAButton = document.getElementById('loop-a');
@@ -1944,13 +2474,16 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
 
                   function updateOrientation(mode) {
                     if (mode === 'landscape') {
-                      orientation.textContent = '🔒↔';
+                      orientation.textContent = '🔒↔ 橫屏已鎖定';
+                      orientation.classList.add('active');
                       orientation.title = '已鎖定橫屏，點擊恢復自動旋轉';
                     } else if (mode === 'portrait') {
-                      orientation.textContent = '🔒↕';
+                      orientation.textContent = '🔒↕ 豎屏已鎖定';
+                      orientation.classList.add('active');
                       orientation.title = '已鎖定豎屏，點擊恢復自動旋轉';
                     } else {
-                      orientation.textContent = '🔓';
+                      orientation.textContent = '🔓 自動旋轉';
+                      orientation.classList.remove('active');
                       orientation.title = '自動旋轉，點擊鎖定目前方向';
                     }
                   }
@@ -2699,8 +3232,121 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                     loadPreviewVtt();
                   }
 
+                  var lastSavedResumeAtMs = 0
+                  var resumeAppliedForUrl = ''
+                  var resumeToastTimer = null
+                  var screenLocked = false
+                  var unlockPillTimer = null
+                  var pipActive = false
+                  var videoScale = 1
+                  var videoPanX = 0
+                  var videoPanY = 0
+                  var singleLoopEnabled = false
+                  var screenshotRestoreChrome = false
+
+                  function applyVideoTransform() {
+                    var maxPanX = Math.max(0, (window.innerWidth || 360) * (videoScale - 1) * 0.55);
+                    var maxPanY = Math.max(0, (window.innerHeight || 640) * (videoScale - 1) * 0.55);
+                    videoPanX = Math.max(-maxPanX, Math.min(maxPanX, videoPanX));
+                    videoPanY = Math.max(-maxPanY, Math.min(maxPanY, videoPanY));
+                    if (videoScale <= 1.02) {
+                      videoScale = 1;
+                      videoPanX = 0;
+                      videoPanY = 0;
+                      video.style.transform = '';
+                      zoomResetPill.style.display = 'none';
+                    } else {
+                      video.style.transform = 'translate(' + videoPanX.toFixed(1) + 'px,' + videoPanY.toFixed(1) + 'px) scale(' + videoScale.toFixed(3) + ')';
+                      zoomResetPill.textContent = '🔍 ' + videoScale.toFixed(1) + 'x · ' + (uiEnglish ? 'Reset' : '還原');
+                      zoomResetPill.style.display = 'block';
+                    }
+                  }
+
+                  function resetVideoZoom() {
+                    videoScale = 1;
+                    videoPanX = 0;
+                    videoPanY = 0;
+                    applyVideoTransform();
+                  }
+
+                  function saveCurrentResumePosition(force) {
+                    var now = Date.now();
+                    if (!force && now - lastSavedResumeAtMs < 5000) return;
+                    if (!video.duration || !isFinite(video.duration)) return;
+                    lastSavedResumeAtMs = now;
+                    try { AndroidPlayer.savePosition(video.currentTime || 0, video.duration); } catch (e) {}
+                  }
+
+                  function showResumeToast(posSec) {
+                    if (resumeToastTimer) clearTimeout(resumeToastTimer);
+                    resumeToastText.textContent = (uiEnglish ? '▶ Resumed from ' : '▶ 已從 ') + fmt(posSec) + (uiEnglish ? '' : ' 繼續');
+                    resumeToast.style.display = 'flex';
+                    resumeToastTimer = setTimeout(function() {
+                      resumeToast.style.display = 'none';
+                    }, 5200);
+                  }
+
+                  function tryApplySavedResume() {
+                    if (resumeAppliedForUrl === url) return;
+                    if (!video.duration || !isFinite(video.duration) || video.duration < 25) return;
+                    resumeAppliedForUrl = url;
+                    try {
+                      var saved = AndroidPlayer.getSavedPosition();
+                      if (saved >= 5 && saved < video.duration - 12) {
+                        video.currentTime = saved;
+                        showResumeToast(saved);
+                      }
+                    } catch (e) {}
+                  }
+
+                  function refreshDeviceStatus() {
+                    try {
+                      var info = JSON.parse(AndroidPlayer.getDeviceStatus() || '{}');
+                      var parts = [];
+                      if (info.time) parts.push(info.time);
+                      if (typeof info.battery === 'number' && info.battery >= 0) {
+                        parts.push((info.charging ? '⚡' : '🔋') + info.battery + '%');
+                      }
+                      deviceStatus.textContent = parts.join(' · ') || '--:--';
+                    } catch (e) {}
+                  }
+
+                  window.__javPauseForNoisyAudio = function() {
+                    if (!video.paused) {
+                      try { video.pause(); } catch (e) {}
+                      updatePlay();
+                      saveCurrentResumePosition(true);
+                      setStatus(uiEnglish ? 'Audio device disconnected · Paused' : '耳機已中斷，已暫停播放');
+                    }
+                  };
+
+                  window.__javSetPipMode = function(enabled) {
+                    pipActive = !!enabled;
+                    document.documentElement.classList.toggle('pip-mode', pipActive);
+                    if (pipActive) {
+                      closeMoreDrawer();
+                      closeSpeedMenu();
+                    } else {
+                      showChrome();
+                    }
+                  };
+
+                  window.__javFlushResumePosition = function() {
+                    saveCurrentResumePosition(true);
+                  };
+
+                  window.__javRestoreAfterNativeShot = function() {
+                    if (screenshotRestoreChrome) {
+                      showChrome();
+                    }
+                    screenshotRestoreChrome = false;
+                  };
+
                   video.addEventListener('loadstart', function(){ setStatus('開始載入'); });
-                  video.addEventListener('loadedmetadata', function(){ setStatus('已載入 metadata'); });
+                  video.addEventListener('loadedmetadata', function(){
+                    setStatus('已載入 metadata');
+                    tryApplySavedResume();
+                  });
                   video.addEventListener('canplay', function(){ setStatus('可播放'); });
                   video.addEventListener('playing', function(){
                     setStatus('播放中'); updatePlay();
@@ -2708,6 +3354,15 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   });
                   video.addEventListener('ended', function(){
                     updatePlay();
+                    try { AndroidPlayer.clearSavedPosition(); } catch (e) {}
+                    if (singleLoopEnabled) {
+                      try {
+                        video.currentTime = 0;
+                        var rp = video.play();
+                        if (rp && rp.catch) rp.catch(function(){});
+                      } catch (e) {}
+                      return;
+                    }
                     if (!episodeSelector || currentPlayerEpisodeIndex < 0) return;
                     var nextIndex = currentPlayerEpisodeIndex + 1;
                     if (!playerEpisodes[nextIndex]) {
@@ -2716,7 +3371,10 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                     }
                     startPlayerEpisode(nextIndex, true);
                   });
-                  video.addEventListener('pause', updatePlay);
+                  video.addEventListener('pause', function() {
+                    updatePlay();
+                    saveCurrentResumePosition(true);
+                  });
                   video.addEventListener('volumechange', updateMute);
                   video.addEventListener('waiting', function(){ setStatus('緩衝中'); });
                   video.addEventListener('stalled', function(){ setStatus('串流停滯 stalled'); });
@@ -2746,6 +3404,7 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                       progress.value = String(Math.floor((video.currentTime / video.duration) * 1000));
                     }
                     updateTime();
+                    saveCurrentResumePosition(false);
                   });
                   video.addEventListener('durationchange', function() {
                     updateTime();
@@ -2794,6 +3453,7 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                     immersiveModeButton.classList.toggle('active', immersiveMode);
                   }
                   function showChrome() {
+                    if (screenLocked || pipActive) return;
                     document.documentElement.classList.remove('clean-view');
                     chromeVisible = true;
                     controls.inert = false;
@@ -2806,7 +3466,7 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                     if (hideTimer) clearTimeout(hideTimer);
                     hideTimer = setTimeout(function() {
                       if (!video.paused && !speedMenu.classList.contains('open') &&
-                          !displayMenu.classList.contains('open') && !tipListDrawer.classList.contains('open')) {
+                          !moreDrawer.classList.contains('open') && !tipListDrawer.classList.contains('open')) {
                         hideChrome(false);
                       }
                     }, 3000);
@@ -2823,13 +3483,44 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                     chromeVisible = false;
                     if (cleanView) {
                       closeSpeedMenu();
-                      displayMenu.classList.remove('open');
+                      closeMoreDrawer();
                       tipListDrawer.classList.remove('open');
                       tipListDrawer.setAttribute('aria-hidden', 'true');
                       tipListBackdrop.style.display = 'none';
                       updateTipListToggle();
                       document.documentElement.classList.add('clean-view');
                       updatePlayerLayout();
+                    }
+                  }
+                  function openMoreDrawer() {
+                    if (screenLocked || pipActive) return;
+                    moreDrawer.classList.add('open');
+                    moreDrawer.setAttribute('aria-hidden', 'false');
+                    moreBackdrop.classList.add('open');
+                    if (hideTimer) clearTimeout(hideTimer);
+                  }
+                  function closeMoreDrawer() {
+                    moreDrawer.classList.remove('open');
+                    moreDrawer.setAttribute('aria-hidden', 'true');
+                    moreBackdrop.classList.remove('open');
+                  }
+                  function showUnlockPillBriefly() {
+                    if (unlockPillTimer) clearTimeout(unlockPillTimer);
+                    unlockPill.style.display = 'block';
+                    unlockPillTimer = setTimeout(function() {
+                      unlockPill.style.display = 'none';
+                    }, 2800);
+                  }
+                  function setScreenLocked(locked) {
+                    screenLocked = !!locked;
+                    document.documentElement.classList.toggle('screen-locked', screenLocked);
+                    if (screenLocked) {
+                      hideChrome(true);
+                      showUnlockPillBriefly();
+                    } else {
+                      if (unlockPillTimer) clearTimeout(unlockPillTimer);
+                      unlockPill.style.display = 'none';
+                      showChrome();
                     }
                   }
                   controls.style.transition = 'opacity .2s ease';
@@ -2868,7 +3559,7 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   }
 
                   function isControlTarget(target) {
-                    return target && target.closest && target.closest('#controls, #top, #tip-message, #tip-list-toggle, #tip-list-drawer, #tip-list-backdrop');
+                    return target && target.closest && target.closest('#controls, #top, #more-drawer, #more-backdrop, #tip-message, #tip-list-toggle, #tip-list-drawer, #tip-list-backdrop, #unlock-pill, #resume-toast, #zoom-reset-pill');
                   }
 
                   var pressHoldTimer = null;
@@ -2887,12 +3578,56 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   var pressHoldSeekTargetTime = 0;
                   var pressHoldResumeAfterSeek = false;
 
+                  var swipeGestureMode = '';
+                  var swipeAnchorTime = 0;
+                  var swipeTargetTime = 0;
+                  var swipeStartBright = 0.5;
+                  var swipeStartVolume = 0.5;
+                  var swipeStartPanX = 0;
+                  var swipeStartPanY = 0;
+                  var gestureHudTimer = null;
+                  var pinchActive = false;
+                  var pinchStartDist = 0;
+                  var pinchStartScale = 1;
+                  var pinchStartMidX = 0;
+                  var pinchStartMidY = 0;
+                  var pinchStartPanX = 0;
+                  var pinchStartPanY = 0;
+                  var pinchJustEnded = false;
+
+                  function showGestureHud(text, subText, ratio) {
+                    if (gestureHudTimer) clearTimeout(gestureHudTimer);
+                    gestureHudText.textContent = text;
+                    if (subText) {
+                      gestureHudSub.textContent = subText;
+                      gestureHudSub.style.display = 'block';
+                    } else {
+                      gestureHudSub.style.display = 'none';
+                    }
+                    if (typeof ratio === 'number' && isFinite(ratio)) {
+                      var pct = Math.max(0, Math.min(100, Math.round(ratio * 100)));
+                      gestureHudBarWrap.style.display = 'block';
+                      gestureHudBar.style.width = pct + '%';
+                    } else {
+                      gestureHudBarWrap.style.display = 'none';
+                    }
+                    gestureHud.style.display = 'flex';
+                  }
+
+                  function hideGestureHudSoon(delayMs) {
+                    if (gestureHudTimer) clearTimeout(gestureHudTimer);
+                    gestureHudTimer = setTimeout(function() {
+                      gestureHud.style.display = 'none';
+                    }, delayMs || 420);
+                  }
+
                   function cancelPressHoldTimer() {
                     if (pressHoldTimer) clearTimeout(pressHoldTimer);
                     pressHoldTimer = null;
                   }
 
                   function beginPressHold(event) {
+                    if (screenLocked || pipActive || pinchActive) return;
                     if (isControlTarget(event.target)) return;
                     if (event.pointerType === 'mouse' && event.button !== 0) return;
                     if (event.isPrimary === false) return;
@@ -2902,13 +3637,20 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                     pressHoldRateApplied = false;
                     pressHoldSeekActive = false;
                     pressHoldResumeAfterSeek = false;
+                    swipeGestureMode = '';
                     pressHoldCurrentRate = pressHoldPlaybackRate;
                     pressHoldPointerId = event.pointerId;
                     pressHoldStartX = event.clientX;
                     pressHoldStartY = event.clientY;
+                    swipeAnchorTime = video.currentTime || 0;
+                    swipeTargetTime = swipeAnchorTime;
+                    swipeStartPanX = videoPanX;
+                    swipeStartPanY = videoPanY;
+                    try { swipeStartBright = AndroidPlayer.getBrightness(); } catch (e) { swipeStartBright = 0.5; }
+                    try { swipeStartVolume = AndroidPlayer.getVolumeRatio(); } catch (e) { swipeStartVolume = 0.5; }
                     pressHoldTimer = setTimeout(function() {
                       pressHoldTimer = null;
-                      if (pressHoldPointerId === null) return;
+                      if (pressHoldPointerId === null || swipeGestureMode || pinchActive || screenLocked) return;
                       if (video.paused) return;
                       pressHoldPreviousRate = video.playbackRate || 1;
                       try {
@@ -2990,14 +3732,67 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   }
 
                   function movePressHold(event) {
+                    if (pinchActive || screenLocked || pipActive) return;
                     if (pressHoldPointerId === null || event.pointerId !== pressHoldPointerId) return;
                     var dx = event.clientX - pressHoldStartX;
                     var dy = event.clientY - pressHoldStartY;
-                    if (pressHoldTimer && !pressHoldActive) {
-                      if (Math.sqrt(dx * dx + dy * dy) > 18) cancelPressHoldTimer();
+                    if (!pressHoldActive) {
+                      if (!swipeGestureMode) {
+                        if (Math.sqrt(dx * dx + dy * dy) <= 18) return;
+                        cancelPressHoldTimer();
+                        if (videoScale > 1.03) {
+                          swipeGestureMode = 'pan';
+                        } else if (Math.abs(dx) > Math.abs(dy) * 1.25 && video.duration && isFinite(video.duration)) {
+                          swipeGestureMode = 'seek';
+                        } else if (Math.abs(dy) > Math.abs(dx) * 1.25) {
+                          var viewW = window.innerWidth || 360;
+                          if (pressHoldStartX < viewW * 0.45) {
+                            swipeGestureMode = 'brightness';
+                          } else if (pressHoldStartX > viewW * 0.55) {
+                            swipeGestureMode = 'volume';
+                          }
+                        }
+                        if (swipeGestureMode) {
+                          pressHoldConsumed = true;
+                          if (singleTapTimer) clearTimeout(singleTapTimer);
+                        }
+                      }
+                      if (!swipeGestureMode) return;
+                      if (swipeGestureMode === 'pan') {
+                        videoPanX = swipeStartPanX + dx;
+                        videoPanY = swipeStartPanY + dy;
+                        applyVideoTransform();
+                      } else if (swipeGestureMode === 'seek' && video.duration && isFinite(video.duration)) {
+                        var viewWidth = Math.max(240, window.innerWidth || 360);
+                        var spanSec = Math.min(240, Math.max(60, video.duration * 0.12));
+                        var deltaSec = (dx / viewWidth) * spanSec;
+                        swipeTargetTime = Math.max(0, Math.min(video.duration, swipeAnchorTime + deltaSec));
+                        var diff = Math.round(swipeTargetTime - swipeAnchorTime);
+                        var diffLabel = (diff >= 0 ? '⏩ +' : '⏪ -') + formatGestureTime(Math.abs(diff));
+                        showGestureHud(diffLabel, formatGestureTime(swipeTargetTime) + ' / ' + formatGestureTime(video.duration), null);
+                        progress.value = String(Math.floor((swipeTargetTime / video.duration) * 1000));
+                        showSeekPreview();
+                      } else if (swipeGestureMode === 'brightness') {
+                        var travelH = Math.max(180, (window.innerHeight || 640) * 0.52);
+                        var nextBright = Math.max(0.02, Math.min(1.0, swipeStartBright + (-dy / travelH)));
+                        try { nextBright = AndroidPlayer.setBrightness(nextBright); } catch (e) {}
+                        showGestureHud('☀ ' + (uiEnglish ? 'Brightness ' : '亮度 ') + Math.round(nextBright * 100) + '%', '', nextBright);
+                      } else if (swipeGestureMode === 'volume') {
+                        var travelV = Math.max(180, (window.innerHeight || 640) * 0.52);
+                        var nextVol = Math.max(0, Math.min(1, swipeStartVolume + (-dy / travelV)));
+                        try { nextVol = AndroidPlayer.setVolumeRatio(nextVol); } catch (e) {}
+                        if (nextVol > 0 && video.muted) {
+                          video.muted = false;
+                          updateMute();
+                          try { AndroidPlayer.setMuted(false); } catch (e) {}
+                        }
+                        var volIcon = nextVol <= 0.01 ? '🔇 ' : '🔊 ';
+                        showGestureHud(volIcon + (uiEnglish ? 'Volume ' : '音量 ') + Math.round(nextVol * 100) + '%', '', nextVol);
+                      }
+                      event.preventDefault();
+                      event.stopPropagation();
                       return;
                     }
-                    if (!pressHoldActive) return;
                     if (!pressHoldSeekActive && dx <= -pressHoldSeekThresholdPx && Math.abs(dx) > Math.abs(dy) * 1.15) {
                       beginPressHoldBackwardSeek(event);
                     }
@@ -3013,9 +3808,23 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   function finishPressHold(event, canceled) {
                     if (event && pressHoldPointerId !== null && event.pointerId !== undefined && event.pointerId !== pressHoldPointerId) return;
                     cancelPressHoldTimer();
+                    var activeSwipe = swipeGestureMode;
+                    swipeGestureMode = '';
                     var wasActive = pressHoldActive;
                     var wasSeeking = pressHoldSeekActive;
                     var shouldResume = pressHoldResumeAfterSeek;
+                    if (activeSwipe === 'seek' && !canceled && video.duration && isFinite(video.duration)) {
+                      try {
+                        video.currentTime = swipeTargetTime;
+                        setStatus('跳轉到 ' + formatGestureTime(swipeTargetTime));
+                      } catch (e) {
+                        setStatus('跳轉失敗');
+                      }
+                      hideSeekPreviewSoon();
+                      hideGestureHudSoon(360);
+                    } else if (activeSwipe === 'brightness' || activeSwipe === 'volume') {
+                      hideGestureHudSoon(420);
+                    }
                     if (pressHoldRateApplied) {
                       try { video.playbackRate = pressHoldPreviousRate; } catch (e) {}
                     }
@@ -3035,7 +3844,7 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                     pressHoldResumeAfterSeek = false;
                     pressHoldCurrentRate = pressHoldPlaybackRate;
                     pressHoldPointerId = null;
-                    if (wasActive) pressHoldConsumed = true;
+                    if (wasActive || activeSwipe) pressHoldConsumed = true;
                     pressHoldSpeed.style.display = 'none';
                     pressHoldSeekTime.style.display = 'none';
                     if (wasSeeking && shouldResume) {
@@ -3046,16 +3855,65 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                     }
                   }
 
+                  document.body.addEventListener('touchstart', function(event) {
+                    if (screenLocked || pipActive) return;
+                    if (!event.touches || event.touches.length < 2) return;
+                    if (isControlTarget(event.target)) return;
+                    cancelPressHoldTimer();
+                    finishPressHold(null, true);
+                    var t0 = event.touches[0];
+                    var t1 = event.touches[1];
+                    pinchActive = true;
+                    pinchJustEnded = true;
+                    pinchStartDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY) || 1;
+                    pinchStartScale = videoScale;
+                    pinchStartMidX = (t0.clientX + t1.clientX) / 2;
+                    pinchStartMidY = (t0.clientY + t1.clientY) / 2;
+                    pinchStartPanX = videoPanX;
+                    pinchStartPanY = videoPanY;
+                    event.preventDefault();
+                  }, { passive: false, capture: true });
+
+                  document.body.addEventListener('touchmove', function(event) {
+                    if (!pinchActive || !event.touches || event.touches.length < 2) return;
+                    var t0 = event.touches[0];
+                    var t1 = event.touches[1];
+                    var dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY) || 1;
+                    var midX = (t0.clientX + t1.clientX) / 2;
+                    var midY = (t0.clientY + t1.clientY) / 2;
+                    videoScale = Math.max(1.0, Math.min(3.0, pinchStartScale * (dist / pinchStartDist)));
+                    videoPanX = pinchStartPanX + (midX - pinchStartMidX);
+                    videoPanY = pinchStartPanY + (midY - pinchStartMidY);
+                    applyVideoTransform();
+                    event.preventDefault();
+                  }, { passive: false, capture: true });
+
+                  document.body.addEventListener('touchend', function(event) {
+                    if (pinchActive && (!event.touches || event.touches.length < 2)) {
+                      pinchActive = false;
+                      pressHoldConsumed = true;
+                      setTimeout(function() { pinchJustEnded = false; }, 260);
+                    }
+                  }, true);
+
                   document.body.addEventListener('pointerdown', beginPressHold, true);
                   document.body.addEventListener('pointermove', movePressHold, true);
                   document.body.addEventListener('pointerup', function(event) { finishPressHold(event, false); }, true);
                   document.body.addEventListener('pointercancel', function(event) { finishPressHold(event, true); }, true);
                   window.addEventListener('blur', function() { finishPressHold(null, true); });
                   document.addEventListener('visibilitychange', function() {
-                    if (document.hidden) finishPressHold(null, true);
+                    if (document.hidden) {
+                      finishPressHold(null, true);
+                      saveCurrentResumePosition(true);
+                    }
                   });
 
                   function handleSurfaceTap(event, clientX) {
+                    if (pipActive || pinchActive || pinchJustEnded) return;
+                    if (screenLocked) {
+                      if (event.target !== unlockPill) showUnlockPillBriefly();
+                      return;
+                    }
                     if (isControlTarget(event.target)) return;
 
                     var width = window.innerWidth || document.documentElement.clientWidth || 0;
@@ -3069,7 +3927,9 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
 
                     if (inDeadZone) {
                       if (singleTapTimer) clearTimeout(singleTapTimer);
-                      singleTapTimer = setTimeout(showChrome, 220);
+                      singleTapTimer = setTimeout(function() {
+                        if (chromeVisible) hideChrome(false); else showChrome();
+                      }, 220);
                       lastTapTime = 0;
                       lastTapSide = '';
                       return;
@@ -3090,7 +3950,9 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                     lastTapTime = now;
                     lastTapSide = side;
                     if (singleTapTimer) clearTimeout(singleTapTimer);
-                    singleTapTimer = setTimeout(showChrome, 340);
+                    singleTapTimer = setTimeout(function() {
+                      if (chromeVisible) hideChrome(false); else showChrome();
+                    }, 340);
                   }
 
                   var touchHandled = false;
@@ -3141,15 +4003,103 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                     AndroidPlayer.setMuted(video.muted);
                     setStatus(video.muted ? '已靜音' : '已開啟聲音');
                   };
+                  lockBtn.onclick = function(event) {
+                    event.stopPropagation();
+                    setScreenLocked(true);
+                  };
+                  unlockPill.onclick = function(event) {
+                    event.stopPropagation();
+                    setScreenLocked(false);
+                  };
+                  try {
+                    if (!AndroidPlayer.isPipSupported()) pipBtn.style.display = 'none';
+                  } catch (e) { pipBtn.style.display = 'none'; }
+                  pipBtn.onclick = function(event) {
+                    event.stopPropagation();
+                    saveCurrentResumePosition(true);
+                    try { AndroidPlayer.enterPip(); } catch (e) {}
+                  };
+                  moreBtn.onclick = function(event) {
+                    event.stopPropagation();
+                    if (moreDrawer.classList.contains('open')) closeMoreDrawer(); else openMoreDrawer();
+                  };
+                  moreClose.onclick = function(event) {
+                    event.stopPropagation();
+                    closeMoreDrawer();
+                    showChrome();
+                  };
+                  moreBackdrop.onclick = function(event) {
+                    event.stopPropagation();
+                    closeMoreDrawer();
+                    showChrome();
+                  };
+                  Array.prototype.forEach.call(moreDrawer.querySelectorAll('.aspect-btn'), function(btn) {
+                    btn.onclick = function() {
+                      var fit = btn.getAttribute('data-fit') || 'contain';
+                      video.style.objectFit = fit;
+                      Array.prototype.forEach.call(moreDrawer.querySelectorAll('.aspect-btn'), function(item) {
+                        item.classList.toggle('active', item === btn);
+                      });
+                      setStatus((uiEnglish ? 'Aspect: ' : '畫面比例：') + btn.textContent);
+                      showChrome();
+                    };
+                  });
+                  zoomResetPill.onclick = function(event) {
+                    event.stopPropagation();
+                    resetVideoZoom();
+                  };
+                  zoomResetBtn.onclick = function() {
+                    resetVideoZoom();
+                    closeMoreDrawer();
+                    showChrome();
+                  };
+                  loopSingleBtn.onclick = function() {
+                    singleLoopEnabled = !singleLoopEnabled;
+                    video.loop = singleLoopEnabled;
+                    loopSingleBtn.classList.toggle('active', singleLoopEnabled);
+                    loopSingleBtn.textContent = singleLoopEnabled
+                      ? (uiEnglish ? '🔁 Loop On' : '🔁 循環：開')
+                      : (uiEnglish ? 'Loop Off' : '🔁 循環：關');
+                    setStatus(singleLoopEnabled ? '已開啟單片循環' : '已關閉單片循環');
+                    showChrome();
+                  };
+                  screenshotBtn.onclick = function() {
+                    closeMoreDrawer();
+                    var captured = false;
+                    try {
+                      if (video.videoWidth > 0 && video.videoHeight > 0) {
+                        var canvas = document.createElement('canvas');
+                        canvas.width = video.videoWidth;
+                        canvas.height = video.videoHeight;
+                        var ctx = canvas.getContext('2d', { alpha: false });
+                        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                        var dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+                        captured = AndroidPlayer.saveScreenshotBase64(dataUrl, downloadLabelBase || 'video');
+                      }
+                    } catch (e) {
+                      captured = false;
+                    }
+                    if (!captured) {
+                      screenshotRestoreChrome = chromeVisible;
+                      hideChrome(true);
+                      try { AndroidPlayer.captureNativeScreenshot(downloadLabelBase || 'video'); } catch (e) {}
+                    } else {
+                      showChrome();
+                    }
+                  };
+                  resumeRestartBtn.onclick = function(event) {
+                    event.stopPropagation();
+                    resumeToast.style.display = 'none';
+                    try {
+                      video.currentTime = 0;
+                      AndroidPlayer.clearSavedPosition();
+                      setStatus(uiEnglish ? 'Restarted from beginning' : '已從頭開始播放');
+                    } catch (e) {}
+                  };
                   orientation.onclick = function() {
                     var mode = AndroidPlayer.toggleOrientationLock();
                     updateOrientation(mode);
                     setStatus(mode === 'auto' ? '自動旋轉' : (mode === 'landscape' ? '已鎖定橫屏' : '已鎖定豎屏'));
-                    showChrome();
-                  };
-                  displaySettings.onclick = function(event) {
-                    event.stopPropagation();
-                    displayMenu.classList.toggle('open');
                     showChrome();
                   };
                   pictureModeButton.onclick = function(event) {
@@ -3266,9 +4216,6 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   });
                   document.addEventListener('click', function(event) {
                     if (!speedGroup.contains(event.target)) closeSpeedMenu();
-                    if (!document.getElementById('display-settings-wrap').contains(event.target)) {
-                      displayMenu.classList.remove('open');
-                    }
                   });
                   progress.oninput = function() {
                     if (video.duration && isFinite(video.duration)) {
@@ -3284,9 +4231,11 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   document.getElementById('clean-view').onclick = function(event) {
                     event.preventDefault();
                     event.stopPropagation();
+                    closeMoreDrawer();
                     hideChrome(true);
                   };
                   document.getElementById('close').onclick = function() {
+                    saveCurrentResumePosition(true);
                     video.pause();
                     AndroidPlayer.close();
                   };
@@ -3298,6 +4247,8 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
                   updateAbLoopButtons();
                   updateOrientation(initialOrientationMode);
                   updateDisplayModeUi();
+                  refreshDeviceStatus();
+                  setInterval(refreshDeviceStatus, 15000);
                   requestAnimationFrame(updatePlayerLayout);
                   loadQualityOptions();
                   video.load();

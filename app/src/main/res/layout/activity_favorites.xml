@@ -9,92 +9,181 @@
     <!-- ── Main content ── -->
     <androidx.constraintlayout.widget.ConstraintLayout
         android:layout_width="match_parent"
-        android:layout_height="match_parent">
+        android:layout_height="match_parent"
+        android:background="#1A1419">
 
         <!-- Nav bar -->
         <LinearLayout
             android:id="@+id/nav_container"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="54dp"
             android:orientation="horizontal"
             android:gravity="center_vertical"
-            android:padding="8dp"
-            android:background="#F5F5F5"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:background="#221920"
             app:layout_constraintTop_toTopOf="parent"
             app:layout_constraintStart_toStartOf="parent">
 
-            <Button
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_home"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
+                style="@style/Widget.JAV.ToolbarButton"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
+                android:minWidth="0dp"
                 android:minHeight="0dp"
-                android:paddingStart="0dp"
-                android:paddingEnd="0dp"
-                android:text="🏠"
-                android:textSize="16sp" />
+                android:padding="0dp"
+                android:contentDescription="回首頁"
+                app:cornerRadius="12dp"
+                app:backgroundTint="#D85A87"
+                app:strokeWidth="0dp"
+                app:icon="@drawable/ic_nav_home"
+                app:iconGravity="textStart"
+                app:iconPadding="0dp"
+                app:iconSize="19dp"
+                app:iconTint="#FFFFFF"
+                android:text="" />
 
             <!-- Filter drawer toggle -->
-            <Button
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_filter"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
+                style="@style/Widget.JAV.ToolbarButton"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
                 android:layout_marginStart="4dp"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
+                android:minWidth="0dp"
                 android:minHeight="0dp"
-                android:paddingStart="0dp"
-                android:paddingEnd="0dp"
-                android:text="🏷"
-                android:textSize="16sp"
-                android:backgroundTint="#E0E0E0" />
+                android:padding="0dp"
+                android:contentDescription="篩選書籤"
+                app:cornerRadius="12dp"
+                app:icon="@drawable/ic_nav_filter"
+                app:iconGravity="textStart"
+                app:iconPadding="0dp"
+                app:iconSize="18dp"
+                app:iconTint="#FFE4EE"
+                android:text="" />
 
             <!-- Sort toggle -->
-            <Button
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_sort"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
+                style="@style/Widget.JAV.ToolbarButton"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
                 android:layout_marginStart="4dp"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
+                android:minWidth="0dp"
                 android:minHeight="0dp"
-                android:paddingStart="0dp"
-                android:paddingEnd="0dp"
-                android:text="↕"
-                android:textSize="16sp"
-                android:backgroundTint="#E0E0E0" />
+                android:padding="0dp"
+                android:contentDescription="排序方式"
+                app:cornerRadius="12dp"
+                app:icon="@drawable/ic_nav_sort"
+                app:iconGravity="textStart"
+                app:iconPadding="0dp"
+                app:iconSize="18dp"
+                app:iconTint="#FFE4EE"
+                android:text="" />
+
+            <!-- View mode toggle (List / 2-Col Cover Grid) -->
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_view_mode"
+                style="@style/Widget.JAV.ToolbarButton"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:layout_marginStart="4dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:padding="0dp"
+                android:contentDescription="切換封面牆或列表"
+                app:cornerRadius="12dp"
+                app:icon="@drawable/ic_nav_multi_grid"
+                app:iconGravity="textStart"
+                app:iconPadding="0dp"
+                app:iconSize="18dp"
+                app:iconTint="#FFE4EE"
+                android:text="" />
 
             <!-- Multi-monitor batch mode toggle -->
-            <Button
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_multi_monitor"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
+                style="@style/Widget.JAV.ToolbarButton"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
                 android:layout_marginStart="4dp"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
+                android:minWidth="0dp"
                 android:minHeight="0dp"
-                android:paddingStart="0dp"
-                android:paddingEnd="0dp"
-                android:text="📺"
-                android:textSize="16sp"
-                android:backgroundTint="#E0E0E0" />
+                android:padding="0dp"
+                android:contentDescription="Stripchat 多畫面監看"
+                app:cornerRadius="12dp"
+                app:icon="@drawable/ic_nav_tv_monitor"
+                app:iconGravity="textStart"
+                app:iconPadding="0dp"
+                app:iconSize="18dp"
+                app:iconTint="#FFE4EE"
+                android:text="" />
 
             <EditText
                 android:id="@+id/et_search"
                 android:layout_width="0dp"
-                android:layout_height="40dp"
+                android:layout_height="38dp"
                 android:layout_weight="1"
-                android:layout_marginStart="4dp"
+                android:layout_marginStart="6dp"
                 android:hint="搜尋收藏..."
-                android:padding="8dp"
-                android:background="@android:color/white"
-                android:textSize="14sp"
+                android:textColor="#FFF5F8"
+                android:textColorHint="#9F8691"
+                android:drawableStart="@drawable/ic_nav_search"
+                android:drawablePadding="5dp"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:paddingTop="4dp"
+                android:paddingBottom="4dp"
+                android:background="@drawable/bg_pink_search_dark"
+                android:textSize="13sp"
                 android:maxLines="1"
                 android:inputType="text"
                 android:imeOptions="actionSearch" />
 
         </LinearLayout>
+
+        <View
+            android:id="@+id/nav_divider"
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#382834"
+            app:layout_constraintTop_toBottomOf="@id/nav_container"
+            app:layout_constraintStart_toStartOf="parent" />
+
+        <!-- 頂部快捷篩選橫向膠囊列 -->
+        <HorizontalScrollView
+            android:id="@+id/hsv_quick_filters"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="#1E161D"
+            android:scrollbars="none"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
+            android:clipToPadding="false"
+            app:layout_constraintTop_toBottomOf="@id/nav_divider"
+            app:layout_constraintStart_toStartOf="parent">
+
+            <LinearLayout
+                android:id="@+id/ll_quick_filters"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical" />
+
+        </HorizontalScrollView>
 
         <!-- Active filter indicator (hidden when no filter) -->
         <LinearLayout
@@ -103,13 +192,13 @@
             android:layout_height="wrap_content"
             android:orientation="horizontal"
             android:gravity="center_vertical"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
             android:paddingTop="4dp"
             android:paddingBottom="4dp"
-            android:background="#E3F2FD"
+            android:background="#2B1F28"
             android:visibility="gone"
-            app:layout_constraintTop_toBottomOf="@id/nav_container"
+            app:layout_constraintTop_toBottomOf="@id/hsv_quick_filters"
             app:layout_constraintStart_toStartOf="parent">
 
             <com.google.android.material.chip.ChipGroup
@@ -127,89 +216,93 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
-            android:background="#212121"
+            android:background="#261B23"
             android:paddingStart="6dp"
             android:paddingEnd="6dp"
-            android:paddingTop="6dp"
-            android:paddingBottom="6dp"
+            android:paddingTop="7dp"
+            android:paddingBottom="7dp"
             android:gravity="center_vertical"
             android:visibility="gone"
             app:layout_constraintBottom_toTopOf="@id/footer"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintEnd_toEndOf="parent">
 
-            <Button
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_select_cancel"
                 android:layout_width="0dp"
                 android:layout_weight="0.85"
-                android:layout_height="36dp"
+                android:layout_height="38dp"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:minWidth="0dp"
                 android:minHeight="0dp"
                 android:maxLines="1"
                 android:ellipsize="end"
+                app:cornerRadius="12dp"
                 android:text="取消"
                 android:textSize="12sp"
                 android:textColor="#FFFFFF"
-                android:backgroundTint="#757575"
+                android:backgroundTint="#6E5664"
                 android:paddingStart="4dp"
                 android:paddingEnd="4dp"
                 android:layout_marginEnd="4dp" />
 
-            <Button
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_select_all"
                 android:layout_width="0dp"
                 android:layout_weight="1.05"
-                android:layout_height="36dp"
+                android:layout_height="38dp"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:minWidth="0dp"
                 android:minHeight="0dp"
                 android:maxLines="1"
                 android:ellipsize="end"
+                app:cornerRadius="12dp"
                 android:text="全選"
                 android:textSize="12sp"
                 android:textColor="#FFFFFF"
-                android:backgroundTint="#1565C0"
+                android:backgroundTint="#C76B98"
                 android:paddingStart="4dp"
                 android:paddingEnd="4dp"
                 android:layout_marginEnd="4dp" />
 
-            <Button
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_multi_monitor_selected"
                 android:layout_width="0dp"
                 android:layout_weight="1.35"
-                android:layout_height="36dp"
+                android:layout_height="38dp"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:minWidth="0dp"
                 android:minHeight="0dp"
                 android:maxLines="1"
                 android:ellipsize="end"
+                app:cornerRadius="12dp"
                 android:text="📺監看(0/4)"
                 android:textSize="12sp"
                 android:textColor="#FFFFFF"
-                android:backgroundTint="#00897B"
+                android:backgroundTint="#D85A87"
                 android:paddingStart="4dp"
                 android:paddingEnd="4dp"
                 android:layout_marginEnd="4dp" />
 
-            <Button
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_delete_selected"
                 android:layout_width="0dp"
                 android:layout_weight="1.15"
-                android:layout_height="36dp"
+                android:layout_height="38dp"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:minWidth="0dp"
                 android:minHeight="0dp"
                 android:maxLines="1"
                 android:ellipsize="end"
+                app:cornerRadius="12dp"
                 android:text="🗑刪除(0)"
                 android:textSize="12sp"
                 android:textColor="#FFFFFF"
-                android:backgroundTint="#F44336"
+                android:backgroundTint="#E05A6D"
                 android:paddingStart="4dp"
                 android:paddingEnd="4dp" />
 
@@ -227,7 +320,11 @@
             android:id="@+id/rv_favorites"
             android:layout_width="0dp"
             android:layout_height="0dp"
-            android:layout_marginTop="4dp"
+            android:clipToPadding="false"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="8dp"
             app:layout_constraintBottom_toTopOf="@id/ll_selection_bar"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
@@ -238,6 +335,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="No favorites yet"
+            android:textColor="#A88D9A"
             android:textSize="16sp"
             android:visibility="gone"
             app:layout_constraintBottom_toTopOf="@id/footer"
@@ -247,304 +345,545 @@
 
     </androidx.constraintlayout.widget.ConstraintLayout>
 
-    <!-- ── Left drawer ── -->
-    <ScrollView
-        android:id="@+id/drawer_scroll"
-        android:layout_width="230dp"
+    <!-- ── Left drawer (固定頂列 + 手風琴膠囊流 + 固定底部操作 Dock) ── -->
+    <LinearLayout
+        android:id="@+id/drawer_container"
+        android:layout_width="288dp"
         android:layout_height="match_parent"
         android:layout_gravity="start"
-        android:background="#FAFAFA"
-        android:elevation="8dp">
+        android:orientation="vertical"
+        android:background="#1F171E"
+        android:elevation="10dp">
 
+        <!-- 抽屜固定頂列 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:background="#251C23"
+            android:paddingStart="16dp"
+            android:paddingEnd="12dp">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="篩選條件"
+                android:textSize="16sp"
+                android:textStyle="bold"
+                android:textColor="#FFF5F8" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_tag_edit_mode"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minHeight="0dp"
+                android:minWidth="0dp"
+                app:cornerRadius="10dp"
+                android:text="✎"
+                android:textSize="13sp"
+                android:backgroundTint="#D85A87"
+                android:textColor="#FFFFFF"
+                android:padding="0dp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_delete_mode"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:layout_marginStart="6dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minHeight="0dp"
+                android:minWidth="0dp"
+                app:cornerRadius="10dp"
+                app:icon="@drawable/ic_nav_delete"
+                app:iconGravity="textStart"
+                app:iconPadding="0dp"
+                app:iconSize="17dp"
+                app:iconTint="#FFFFFF"
+                android:text=""
+                android:backgroundTint="#E05A6D"
+                android:padding="0dp" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#382834" />
+
+        <!-- 中間滾動區：9 組可折疊手風琴 + ChipGroup 多欄膠囊 -->
+        <ScrollView
+            android:id="@+id/drawer_scroll"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingBottom="16dp">
+
+                <!-- 1. 狀態與來源 -->
+                <LinearLayout
+                    android:id="@+id/header_section_sources"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:background="#2B1F28"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:paddingTop="10dp"
+                    android:paddingBottom="10dp">
+                    <TextView
+                        android:id="@+id/tv_title_sources"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="📡 狀態與來源"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        android:textColor="#F8BBD0" />
+                    <TextView
+                        android:id="@+id/tv_arrow_sources"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="▴"
+                        android:textSize="13sp"
+                        android:textColor="#F48FB1" />
+                </LinearLayout>
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/cg_filter_sources"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="10dp"
+                    app:chipSpacingHorizontal="6dp"
+                    app:chipSpacingVertical="6dp" />
+
+                <!-- 2. 自訂標籤 -->
+                <LinearLayout
+                    android:id="@+id/header_section_custom"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:background="#2B1F28"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:paddingTop="10dp"
+                    android:paddingBottom="10dp">
+                    <TextView
+                        android:id="@+id/tv_title_custom"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="🏷️ 自訂標籤"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        android:textColor="#F8BBD0" />
+                    <TextView
+                        android:id="@+id/tv_arrow_custom"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="▴"
+                        android:textSize="13sp"
+                        android:textColor="#F48FB1" />
+                </LinearLayout>
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/cg_filter_custom"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="10dp"
+                    app:chipSpacingHorizontal="6dp"
+                    app:chipSpacingVertical="6dp" />
+
+                <!-- 3. 女優 -->
+                <LinearLayout
+                    android:id="@+id/header_section_actors"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:background="#2E202B"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:paddingTop="10dp"
+                    android:paddingBottom="10dp">
+                    <TextView
+                        android:id="@+id/tv_title_actors"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="👩 女優"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        android:textColor="#F8BBD0" />
+                    <TextView
+                        android:id="@+id/tv_arrow_actors"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="▴"
+                        android:textSize="13sp"
+                        android:textColor="#F48FB1" />
+                </LinearLayout>
+                <LinearLayout
+                    android:id="@+id/ll_body_actors"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="10dp">
+                    <EditText
+                        android:id="@+id/et_female_search"
+                        android:layout_width="match_parent"
+                        android:layout_height="34dp"
+                        android:layout_marginStart="12dp"
+                        android:layout_marginEnd="12dp"
+                        android:layout_marginBottom="8dp"
+                        android:hint="搜尋女優..."
+                        android:textColor="#FFF5F8"
+                        android:textColorHint="#9F8691"
+                        android:textSize="12sp"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:background="@drawable/bg_pink_search_dark"
+                        android:inputType="text"
+                        android:singleLine="true"
+                        android:imeOptions="actionSearch" />
+                    <com.google.android.material.chip.ChipGroup
+                        android:id="@+id/cg_filter_actors"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        app:chipSpacingHorizontal="6dp"
+                        app:chipSpacingVertical="6dp" />
+                </LinearLayout>
+
+                <!-- 4. 加入日期 -->
+                <LinearLayout
+                    android:id="@+id/header_section_dates"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:background="#2B1F28"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:paddingTop="10dp"
+                    android:paddingBottom="10dp">
+                    <TextView
+                        android:id="@+id/tv_title_dates"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="📅 加入日期"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        android:textColor="#F8BBD0" />
+                    <TextView
+                        android:id="@+id/tv_arrow_dates"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="▾"
+                        android:textSize="13sp"
+                        android:textColor="#F48FB1" />
+                </LinearLayout>
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/cg_filter_dates"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="10dp"
+                    android:visibility="gone"
+                    app:chipSpacingHorizontal="6dp"
+                    app:chipSpacingVertical="6dp" />
+
+                <!-- 5. 上市年份 -->
+                <LinearLayout
+                    android:id="@+id/header_section_years"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:background="#2B1F28"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:paddingTop="10dp"
+                    android:paddingBottom="10dp">
+                    <TextView
+                        android:id="@+id/tv_title_years"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="🗓 上市年份"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        android:textColor="#F8BBD0" />
+                    <TextView
+                        android:id="@+id/tv_arrow_years"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="▾"
+                        android:textSize="13sp"
+                        android:textColor="#F48FB1" />
+                </LinearLayout>
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/cg_filter_years"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="10dp"
+                    android:visibility="gone"
+                    app:chipSpacingHorizontal="6dp"
+                    app:chipSpacingVertical="6dp" />
+
+                <!-- 6. 男優 -->
+                <LinearLayout
+                    android:id="@+id/header_section_male"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:background="#2B1F28"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:paddingTop="10dp"
+                    android:paddingBottom="10dp">
+                    <TextView
+                        android:id="@+id/tv_title_male"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="👨 男優"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        android:textColor="#F8BBD0" />
+                    <TextView
+                        android:id="@+id/tv_arrow_male"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="▾"
+                        android:textSize="13sp"
+                        android:textColor="#F48FB1" />
+                </LinearLayout>
+                <LinearLayout
+                    android:id="@+id/ll_body_male"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="10dp"
+                    android:visibility="gone">
+                    <EditText
+                        android:id="@+id/et_male_search"
+                        android:layout_width="match_parent"
+                        android:layout_height="34dp"
+                        android:layout_marginStart="12dp"
+                        android:layout_marginEnd="12dp"
+                        android:layout_marginBottom="8dp"
+                        android:hint="搜尋男優..."
+                        android:textColor="#FFF5F8"
+                        android:textColorHint="#9F8691"
+                        android:textSize="12sp"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:background="@drawable/bg_pink_search_dark"
+                        android:inputType="text"
+                        android:singleLine="true"
+                        android:imeOptions="actionSearch" />
+                    <com.google.android.material.chip.ChipGroup
+                        android:id="@+id/cg_filter_male_actors"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        app:chipSpacingHorizontal="6dp"
+                        app:chipSpacingVertical="6dp" />
+                </LinearLayout>
+
+                <!-- 7. 評分 -->
+                <LinearLayout
+                    android:id="@+id/header_section_ratings"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:background="#2B1F28"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:paddingTop="10dp"
+                    android:paddingBottom="10dp">
+                    <TextView
+                        android:id="@+id/tv_title_ratings"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="⭐ 評分"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        android:textColor="#F8BBD0" />
+                    <TextView
+                        android:id="@+id/tv_arrow_ratings"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="▾"
+                        android:textSize="13sp"
+                        android:textColor="#F48FB1" />
+                </LinearLayout>
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/cg_filter_ratings"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="10dp"
+                    android:visibility="gone"
+                    app:chipSpacingHorizontal="6dp"
+                    app:chipSpacingVertical="6dp" />
+
+                <!-- 8. 評價人數 -->
+                <LinearLayout
+                    android:id="@+id/header_section_votes"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:background="#2B1F28"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:paddingTop="10dp"
+                    android:paddingBottom="10dp">
+                    <TextView
+                        android:id="@+id/tv_title_votes"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="👥 評價人數"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        android:textColor="#F8BBD0" />
+                    <TextView
+                        android:id="@+id/tv_arrow_votes"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="▾"
+                        android:textSize="13sp"
+                        android:textColor="#F48FB1" />
+                </LinearLayout>
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/cg_filter_votes"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="10dp"
+                    android:visibility="gone"
+                    app:chipSpacingHorizontal="6dp"
+                    app:chipSpacingVertical="6dp" />
+
+                <!-- 9. 類別 -->
+                <LinearLayout
+                    android:id="@+id/header_section_genres"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:background="#2E202B"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:paddingTop="10dp"
+                    android:paddingBottom="10dp">
+                    <TextView
+                        android:id="@+id/tv_title_genres"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="🏷 類別"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        android:textColor="#F8BBD0" />
+                    <TextView
+                        android:id="@+id/tv_arrow_genres"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="▾"
+                        android:textSize="13sp"
+                        android:textColor="#F48FB1" />
+                </LinearLayout>
+                <LinearLayout
+                    android:id="@+id/ll_filter_genres"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingTop="4dp"
+                    android:paddingBottom="8dp"
+                    android:visibility="gone" />
+
+            </LinearLayout>
+        </ScrollView>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#382834" />
+
+        <!-- 抽屜固定底部操作 Dock -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:paddingTop="16dp"
-            android:paddingBottom="24dp">
+            android:orientation="horizontal"
+            android:background="#251C23"
+            android:padding="10dp"
+            android:gravity="center_vertical">
 
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:paddingStart="16dp"
-                android:paddingEnd="16dp"
-                android:paddingBottom="12dp">
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_clear_all_filters"
+                android:layout_width="0dp"
+                android:layout_weight="0.9"
+                android:layout_height="40dp"
+                android:layout_marginEnd="8dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minHeight="0dp"
+                app:cornerRadius="12dp"
+                android:text="全部重設"
+                android:textSize="12.5sp"
+                android:backgroundTint="#4A3846"
+                android:textColor="#FFF5F8" />
 
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="快速篩選"
-                    android:textSize="16sp"
-                    android:textStyle="bold"
-                    android:textColor="#212121" />
-
-                <Button
-                    android:id="@+id/btn_clear_all_filters"
-                    android:layout_width="wrap_content"
-                    android:layout_height="32dp"
-                    android:insetTop="0dp"
-                    android:insetBottom="0dp"
-                    android:minHeight="0dp"
-                    android:text="✕ 清除條件"
-                    android:textSize="12sp"
-                    android:backgroundTint="#9E9E9E"
-                    android:textColor="#FFFFFF"
-                    android:paddingStart="10dp"
-                    android:paddingEnd="10dp" />
-
-                <Button
-                    android:id="@+id/btn_delete_mode"
-                    android:layout_width="32dp"
-                    android:layout_height="32dp"
-                    android:layout_marginStart="6dp"
-                    android:insetTop="0dp"
-                    android:insetBottom="0dp"
-                    android:minHeight="0dp"
-                    android:minWidth="0dp"
-                    android:text="🗑️"
-                    android:textSize="14sp"
-                    android:backgroundTint="#F44336"
-                    android:paddingStart="0dp"
-                    android:paddingEnd="0dp" />
-
-            </LinearLayout>
-
-            <!-- Custom labels section -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:background="#E0F7FA"
-                android:paddingStart="16dp"
-                android:paddingEnd="12dp"
-                android:paddingTop="6dp"
-                android:paddingBottom="6dp">
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="🏷️ 自訂標籤"
-                    android:textSize="13sp"
-                    android:textStyle="bold"
-                    android:textColor="#006064" />
-
-                <Button
-                    android:id="@+id/btn_tag_edit_mode"
-                    android:layout_width="32dp"
-                    android:layout_height="32dp"
-                    android:insetTop="0dp"
-                    android:insetBottom="0dp"
-                    android:minHeight="0dp"
-                    android:minWidth="0dp"
-                    android:text="✎"
-                    android:textSize="13sp"
-                    android:backgroundTint="#00838F"
-                    android:textColor="#FFFFFF"
-                    android:paddingStart="0dp"
-                    android:paddingEnd="0dp" />
-
-            </LinearLayout>
-
-            <LinearLayout
-                android:id="@+id/ll_filter_custom"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:paddingTop="4dp"
-                android:paddingBottom="8dp" />
-
-            <!-- Date section -->
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="📅 加入日期"
-                android:textSize="13sp"
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_apply_drawer"
+                android:layout_width="0dp"
+                android:layout_weight="1.3"
+                android:layout_height="40dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minHeight="0dp"
+                app:cornerRadius="12dp"
+                android:text="查看結果"
+                android:textSize="12.5sp"
                 android:textStyle="bold"
-                android:textColor="#4527A0"
-                android:background="#EDE7F6"
-                android:paddingStart="16dp"
-                android:paddingEnd="16dp"
-                android:paddingTop="6dp"
-                android:paddingBottom="6dp" />
-
-            <LinearLayout
-                android:id="@+id/ll_filter_dates"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:paddingTop="4dp"
-                android:paddingBottom="8dp" />
-
-            <!-- Year section -->
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="🗓 上市年份"
-                android:textSize="13sp"
-                android:textStyle="bold"
-                android:textColor="#4527A0"
-                android:background="#EDE7F6"
-                android:paddingStart="16dp"
-                android:paddingEnd="16dp"
-                android:paddingTop="6dp"
-                android:paddingBottom="6dp"
-                android:layout_marginTop="8dp" />
-
-            <LinearLayout
-                android:id="@+id/ll_filter_years"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:paddingTop="4dp"
-                android:paddingBottom="8dp" />
-
-            <!-- Actress section -->
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="👩 女優"
-                android:textSize="13sp"
-                android:textStyle="bold"
-                android:textColor="#C2185B"
-                android:background="#FCE4EC"
-                android:paddingStart="16dp"
-                android:paddingEnd="16dp"
-                android:paddingTop="6dp"
-                android:paddingBottom="6dp"
-                android:layout_marginTop="8dp" />
-
-            <EditText
-                android:id="@+id/et_female_search"
-                android:layout_width="match_parent"
-                android:layout_height="36dp"
-                android:hint="搜尋女優..."
-                android:textSize="12sp"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
-                android:background="@android:color/white"
-                android:inputType="text"
-                android:singleLine="true"
-                android:imeOptions="actionSearch" />
-
-            <LinearLayout
-                android:id="@+id/ll_filter_actors"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:paddingTop="4dp"
-                android:paddingBottom="8dp" />
-
-            <!-- Male actor section -->
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="👨 男優"
-                android:textSize="13sp"
-                android:textStyle="bold"
-                android:textColor="#1565C0"
-                android:background="#E3F2FD"
-                android:paddingStart="16dp"
-                android:paddingEnd="16dp"
-                android:paddingTop="6dp"
-                android:paddingBottom="6dp"
-                android:layout_marginTop="8dp" />
-
-            <EditText
-                android:id="@+id/et_male_search"
-                android:layout_width="match_parent"
-                android:layout_height="36dp"
-                android:hint="搜尋男優..."
-                android:textSize="12sp"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
-                android:background="@android:color/white"
-                android:inputType="text"
-                android:singleLine="true"
-                android:imeOptions="actionSearch" />
-
-            <LinearLayout
-                android:id="@+id/ll_filter_male_actors"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:paddingTop="4dp"
-                android:paddingBottom="8dp" />
-
-            <!-- Rating section -->
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="⭐ 評分"
-                android:textSize="13sp"
-                android:textStyle="bold"
-                android:textColor="#F57F17"
-                android:background="#FFF9C4"
-                android:paddingStart="16dp"
-                android:paddingEnd="16dp"
-                android:paddingTop="6dp"
-                android:paddingBottom="6dp"
-                android:layout_marginTop="8dp" />
-
-            <LinearLayout
-                android:id="@+id/ll_filter_ratings"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:paddingTop="4dp"
-                android:paddingBottom="8dp" />
-
-            <!-- Vote count section -->
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="👥 評價人數"
-                android:textSize="13sp"
-                android:textStyle="bold"
-                android:textColor="#00695C"
-                android:background="#E0F2F1"
-                android:paddingStart="16dp"
-                android:paddingEnd="16dp"
-                android:paddingTop="6dp"
-                android:paddingBottom="6dp"
-                android:layout_marginTop="8dp" />
-
-            <LinearLayout
-                android:id="@+id/ll_filter_votes"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:paddingTop="4dp"
-                android:paddingBottom="8dp" />
-
-            <!-- Genre section -->
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="🏷 類別"
-                android:textSize="13sp"
-                android:textStyle="bold"
-                android:textColor="#1565C0"
-                android:background="#E3F2FD"
-                android:paddingStart="16dp"
-                android:paddingEnd="16dp"
-                android:paddingTop="6dp"
-                android:paddingBottom="6dp"
-                android:layout_marginTop="8dp" />
-
-            <LinearLayout
-                android:id="@+id/ll_filter_genres"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:paddingTop="4dp"
-                android:paddingBottom="8dp" />
-
+                android:backgroundTint="#D85A87"
+                android:textColor="#FFFFFF" />
         </LinearLayout>
-    </ScrollView>
+
+    </LinearLayout>
 
 </androidx.drawerlayout.widget.DrawerLayout>

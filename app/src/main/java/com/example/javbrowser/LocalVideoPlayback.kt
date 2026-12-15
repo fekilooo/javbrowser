@@ -3,6 +3,8 @@ package com.example.javbrowser
 import android.app.Activity
 import android.content.ClipData
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.net.Uri
 import android.widget.Toast
 import android.widget.CheckBox
@@ -20,20 +22,33 @@ object LocalVideoPlayback {
     fun showPlayerSettings(activity: Activity) {
         val prefs = activity.getSharedPreferences(DOWNLOAD_PREFS, Activity.MODE_PRIVATE)
         val choices = listOf(DownloadPlayerChoice.ASK, DownloadPlayerChoice.INTERNAL, DownloadPlayerChoice.EXTERNAL)
-        val labels = arrayOf(
+        val labels = listOf(
             LanguageManager.text(activity, "每次詢問", "Ask every time"),
             LanguageManager.text(activity, "內建播放器", "Internal player"),
             LanguageManager.text(activity, "其他 App（系統選擇器）", "Other apps (system chooser)")
         )
-        var selected = choices.indexOf(DownloadPlayerChoice.fromStored(prefs.getString(PLAYER_CHOICE, null)))
-        AlertDialog.Builder(activity)
-            .setTitle(LanguageManager.text(activity, "播放器設定（套用全部影片）", "Player settings (all videos)"))
-            .setSingleChoiceItems(labels, selected) { _, index -> selected = index }
-            .setPositiveButton(LanguageManager.text(activity, "儲存", "Save")) { _, _ ->
-                prefs.edit().putString(PLAYER_CHOICE, choices[selected].name).apply()
+        val selected = choices.indexOf(DownloadPlayerChoice.fromStored(prefs.getString(PLAYER_CHOICE, null)))
+        val actions = choices.mapIndexed { idx, choice ->
+            val isCurrent = idx == selected
+            RoseDialogHelper.RoseAction(
+                label = if (isCurrent) "✓ ${labels[idx]}" else "    ${labels[idx]}",
+                isPrimary = isCurrent
+            ) {
+                prefs.edit().putString(PLAYER_CHOICE, choice.name).apply()
+                Toast.makeText(
+                    activity,
+                    LanguageManager.text(activity, "已設定：${labels[idx]}", "Saved: ${labels[idx]}"),
+                    Toast.LENGTH_SHORT
+                ).show()
             }
-            .setNegativeButton(LanguageManager.text(activity, "取消", "Cancel"), null)
-            .show()
+        }
+        RoseDialogHelper.showActionMenu(
+            context = activity,
+            title = LanguageManager.text(activity, "播放器設定", "Player settings"),
+            subtitle = LanguageManager.text(activity, "套用至下載管理與本機全部影片", "Applied to downloads and local videos"),
+            actions = actions,
+            cancelText = LanguageManager.text(activity, "取消", "Cancel")
+        )
     }
 
     fun openDownload(activity: Activity, uri: Uri, title: String, chooseAgain: Boolean = false) {
@@ -48,20 +63,27 @@ object LocalVideoPlayback {
             DownloadPlayerChoice.EXTERNAL -> launchExternal(activity, uri)
             DownloadPlayerChoice.ASK -> {
                 val padding = (20 * activity.resources.displayMetrics.density).toInt()
+                val roseTint = ColorStateList.valueOf(Color.parseColor("#F48FB1"))
                 val group = RadioGroup(activity)
                 val internal = RadioButton(activity).apply {
                     id = View.generateViewId()
                     text = LanguageManager.text(activity, "內建播放器", "Internal player")
+                    setTextColor(Color.parseColor("#FFF5F8"))
+                    buttonTintList = roseTint
                 }
                 val external = RadioButton(activity).apply {
                     id = View.generateViewId()
                     text = LanguageManager.text(activity, "其他 App（系統選擇器）", "Other apps (system chooser)")
+                    setTextColor(Color.parseColor("#FFF5F8"))
+                    buttonTintList = roseTint
                 }
                 group.addView(internal)
                 group.addView(external)
                 group.check(if (saved == DownloadPlayerChoice.EXTERNAL) external.id else internal.id)
                 val remember = CheckBox(activity).apply {
                     text = LanguageManager.text(activity, "記住我的選擇（下載管理）", "Remember my choice (downloads)")
+                    setTextColor(Color.parseColor("#FFF5F8"))
+                    buttonTintList = roseTint
                 }
                 val content = LinearLayout(activity).apply {
                     orientation = LinearLayout.VERTICAL
@@ -73,10 +95,11 @@ object LocalVideoPlayback {
                             "內建播放器若不支援影片格式，可在下載頁右上角的播放器設定改用其他 App。",
                             "If the internal player cannot play this format, choose another app in Player settings at the top right of Downloads.")
                         textSize = 12f
+                        setTextColor(Color.parseColor("#D7BFC9"))
                         setPadding(0, padding / 2, 0, 0)
                     })
                 }
-                AlertDialog.Builder(activity)
+                val dialog = AlertDialog.Builder(activity)
                     .setTitle(LanguageManager.text(activity, "選擇播放器", "Choose player"))
                     .setView(content)
                     .setPositiveButton(LanguageManager.text(activity, "播放", "Play")) { _, _ ->
@@ -90,7 +113,9 @@ object LocalVideoPlayback {
                         Toast.makeText(activity, LanguageManager.text(activity, "已恢復每次詢問播放器", "Player selection will appear each time"), Toast.LENGTH_SHORT).show()
                     }
                     .setNegativeButton(LanguageManager.text(activity, "取消", "Cancel"), null)
-                    .show()
+                    .create()
+                dialog.show()
+                RoseDialogHelper.styleAlertDialog(dialog)
             }
         }
     }

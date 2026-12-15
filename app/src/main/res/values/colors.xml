@@ -1,10 +1,39 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="purple_200">#FFBB86FC</color>
-    <color name="purple_500">#FF6200EE</color>
-    <color name="purple_700">#FF3700B3</color>
-    <color name="teal_200">#FF03DAC5</color>
-    <color name="teal_700">#FF018786</color>
+    <!-- 溫馨暖霧粉色系 (Cozy Blush Rose) -->
+    <color name="rose_bg">#FF1A1419</color>
+    <color name="rose_surface">#FF251C23</color>
+    <color name="rose_surface_elevated">#FF332631</color>
+    <color name="rose_stroke">#FF5A4052</color>
+
+    <color name="rose_primary">#FFF48FB1</color>
+    <color name="rose_primary_soft">#FFF8BBD0</color>
+    <color name="rose_primary_deep">#FFD85A87</color>
+    <color name="rose_primary_dark">#FFAD3E68</color>
+    <color name="rose_on_primary">#FF2B1420</color>
+
+    <color name="rose_peach">#FFE07A68</color>
+    <color name="rose_berry">#FFB56594</color>
+    <color name="rose_coral_danger">#FFE05A6D</color>
+    <color name="rose_mint_ok">#FF5FA896</color>
+
+    <color name="rose_text_primary">#FFFFF5F8</color>
+    <color name="rose_text_secondary">#FFD7BFC9</color>
+    <color name="rose_text_muted">#FF9F8691</color>
+
+    <!-- 淺櫻粉 (用於書籤等淺色介面) -->
+    <color name="rose_light_bg">#FFFFF7FA</color>
+    <color name="rose_light_bar">#FFFFEBF2</color>
+    <color name="rose_light_btn">#FFFBD6E3</color>
+    <color name="rose_light_accent">#FFD85A87</color>
+    <color name="rose_light_text">#FF4A2535</color>
+
+    <!-- 相容舊色票名稱（映射至粉系，防止未改到之處出現紫綠） -->
+    <color name="purple_200">#FFF48FB1</color>
+    <color name="purple_500">#FFD85A87</color>
+    <color name="purple_700">#FF1A1419</color>
+    <color name="teal_200">#FFF8BBD0</color>
+    <color name="teal_700">#FFB56594</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
 </resources>

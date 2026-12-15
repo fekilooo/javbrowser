@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 頂部 1dp 分隔線（#E0E0E0）+ 淡灰主體（#F5F5F5） -->
+<!-- 頂部 1dp 柔粉細分隔線（#3F2E3B）+ 暖霧深玫底（#2D222B） -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item>
         <shape android:shape="rectangle">
-            <solid android:color="#E0E0E0"/>
+            <solid android:color="#3F2E3B"/>
         </shape>
     </item>
     <item android:top="1dp">
         <shape android:shape="rectangle">
-            <solid android:color="#F5F5F5"/>
+            <solid android:color="#2D222B"/>
         </shape>
     </item>
 </layer-list>

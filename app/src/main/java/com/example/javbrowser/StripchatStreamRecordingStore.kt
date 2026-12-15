@@ -9,10 +9,15 @@ import android.media.MediaMuxer
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.util.Base64
+import android.widget.Toast
+import org.json.JSONObject
 import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.OutputStream
 import java.io.RandomAccessFile
@@ -24,6 +29,7 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 class StripchatStreamRecordingStore(private val context: Context) {
@@ -39,10 +45,10 @@ class StripchatStreamRecordingStore(private val context: Context) {
         const val FLAG_INIT = 1
         const val FLAG_MEDIA = 2
 
-        const val MAX_CONCURRENT_MULTI_SESSIONS = 4
+        const val MAX_CONCURRENT_MULTI_SESSIONS = 9
 
         private const val PACKET_HEADER_SIZE = 8
-        private const val MAX_QUEUED_PACKETS = 512
+        private const val MAX_QUEUED_PACKETS = 1024
 
         @Volatile
         private var instance: StripchatStreamRecordingStore? = null
@@ -51,6 +57,11 @@ class StripchatStreamRecordingStore(private val context: Context) {
             return instance ?: synchronized(this) {
                 instance ?: StripchatStreamRecordingStore(context.applicationContext).also { instance = it }
             }
+        }
+
+        fun configuredMaxMultiSessions(context: Context): Int {
+            return PrivacySettings(context).stripchatMultiMonitorMaxSlots
+                .coerceIn(1, MAX_CONCURRENT_MULTI_SESSIONS)
         }
     }
 
@@ -72,6 +83,7 @@ class StripchatStreamRecordingStore(private val context: Context) {
     }
     private val queuedPackets = AtomicInteger(0)
     private val sessionSequence = AtomicInteger(1)
+    private val recoveryStarted = AtomicBoolean(false)
 
     @Volatile
     private var activeSession: RecordingSession? = null
@@ -87,13 +99,16 @@ class StripchatStreamRecordingStore(private val context: Context) {
         val fileName: String,
         val startedAtMs: Long,
     ) {
+        @Volatile
         var bytesWritten: Long = 0L
+        var lastFlushAtMs: Long = 0L
 
         // DIRECT_STREAM 模式資源
         var output: BufferedOutputStream? = null
         var descriptor: android.os.ParcelFileDescriptor? = null
 
         // MSE_PASSTHROUGH 模式資源
+        var metaFile: File? = null
         var mseMuxedFile: File? = null
         var mseVideoFile: File? = null
         var mseAudioFile: File? = null
@@ -109,6 +124,11 @@ class StripchatStreamRecordingStore(private val context: Context) {
         var msePrimaryVideoSlot = -1
         var msePrimaryAudioSlot = -1
         var msePrimaryMuxedSlot = -1
+    }
+
+    fun getMultiSessionBytesWritten(sessionId: Int): Long {
+        if (sessionId <= 0) return 0L
+        return multiSessions[sessionId]?.bytesWritten ?: 0L
     }
 
     @Synchronized
@@ -176,7 +196,7 @@ class StripchatStreamRecordingStore(private val context: Context) {
     }
 
     /**
-     * 啟動多工位分格監看專用的 MSE 無損直錄工作階段（最多同時 4 路），回傳 sessionId（失敗回傳 0）。
+     * 啟動多工位分格監看專用的 MSE 無損直錄工作階段（依後台設定上限，最多 9 路），回傳 sessionId（失敗回傳 0）。
      */
     @Synchronized
     fun beginMultiMsePassthrough(
@@ -185,7 +205,7 @@ class StripchatStreamRecordingStore(private val context: Context) {
         height: Int,
         label: String? = null
     ): Int {
-        if (multiSessions.size >= MAX_CONCURRENT_MULTI_SESSIONS) return 0
+        if (multiSessions.size >= configuredMaxMultiSessions(context)) return 0
         val created = createMseSessionLocked(sourceUrl, width, height, prefixLabel = label) ?: return 0
         multiSessions[created.sessionId] = created
         android.util.Log.i(
@@ -193,6 +213,33 @@ class StripchatStreamRecordingStore(private val context: Context) {
             "Multi MSE passthrough begin session=${created.sessionId} activeMulti=${multiSessions.size} file=${created.fileName}"
         )
         return created.sessionId
+    }
+
+    private fun pendingRecoveryDir(): File =
+        File(context.filesDir, "stripchat_pending_rec").apply { mkdirs() }
+
+    private fun writeRecoveryMeta(session: RecordingSession, sourceUrl: String) {
+        val target = session.metaFile ?: return
+        runCatching {
+            val payload = JSONObject()
+                .put("fileName", session.fileName)
+                .put("outputUri", session.outputUri.toString())
+                .put("recordId", session.recordId.orEmpty())
+                .put("sourceUrl", sourceUrl)
+                .put("startedAtMs", session.startedAtMs)
+                .put("muxedFile", session.mseMuxedFile?.name.orEmpty())
+                .put("videoFile", session.mseVideoFile?.name.orEmpty())
+                .put("audioFile", session.mseAudioFile?.name.orEmpty())
+                .toString()
+            val tmp = File(target.parentFile, "${target.name}.tmp")
+            tmp.writeText(payload, Charsets.UTF_8)
+            if (!tmp.renameTo(target)) {
+                target.writeText(payload, Charsets.UTF_8)
+                tmp.delete()
+            }
+        }.onFailure {
+            android.util.Log.w("StripchatRecorder", "failed to write recovery meta", it)
+        }
     }
 
     private fun createMseSessionLocked(
@@ -207,6 +254,7 @@ class StripchatStreamRecordingStore(private val context: Context) {
             val name = buildFileName(sourceUrl, "mp4")
             val uri = createPendingVideo(name, "video/mp4")
             val sid = sessionSequence.incrementAndGet()
+            val pendingDir = pendingRecoveryDir()
             val created = RecordingSession(
                 mode = Mode.MSE_PASSTHROUGH,
                 sessionId = sid,
@@ -215,9 +263,11 @@ class StripchatStreamRecordingStore(private val context: Context) {
                 fileName = name,
                 startedAtMs = stamp,
             ).apply {
-                mseMuxedFile = File(context.cacheDir, "stripchat-mse-muxed-$stamp-$sid.mp4")
-                mseVideoFile = File(context.cacheDir, "stripchat-mse-video-$stamp-$sid.mp4")
-                mseAudioFile = File(context.cacheDir, "stripchat-mse-audio-$stamp-$sid.mp4")
+                lastFlushAtMs = stamp
+                metaFile = File(pendingDir, "stripchat-mse-meta-$stamp-$sid.json")
+                mseMuxedFile = File(pendingDir, "stripchat-mse-muxed-$stamp-$sid.mp4")
+                mseVideoFile = File(pendingDir, "stripchat-mse-video-$stamp-$sid.mp4")
+                mseAudioFile = File(pendingDir, "stripchat-mse-audio-$stamp-$sid.mp4")
             }
             session = created
             if (activeSession == null && multiSessions.isEmpty()) {
@@ -238,6 +288,7 @@ class StripchatStreamRecordingStore(private val context: Context) {
                 cookieSourceUrl = sourceUrl
             ).id
             created.recordId = recId
+            writeRecoveryMeta(created, sourceUrl)
             DownloadRepository.update(context, recId) {
                 it.copy(
                     status = DownloadRepository.STATUS_DOWNLOADING,
@@ -309,6 +360,11 @@ class StripchatStreamRecordingStore(private val context: Context) {
                         android.util.Log.i("StripchatRecorder", "first direct binary chunk written bytes=$payloadLength")
                     }
                     session.bytesWritten += payloadLength
+                    val now = System.currentTimeMillis()
+                    if (now - session.lastFlushAtMs >= StripchatRecordingRecoveryHelper.PERIODIC_FLUSH_INTERVAL_MS) {
+                        runCatching { stream.flush() }
+                        session.lastFlushAtMs = now
+                    }
                 } catch (e: Exception) {
                     android.util.Log.e("StripchatRecorder", "direct binary chunk failed", e)
                 }
@@ -377,6 +433,13 @@ class StripchatStreamRecordingStore(private val context: Context) {
                         }
                     }
                 }
+                val now = System.currentTimeMillis()
+                if (now - session.lastFlushAtMs >= StripchatRecordingRecoveryHelper.PERIODIC_FLUSH_INTERVAL_MS) {
+                    runCatching { session.mseMuxedOut?.flush() }
+                    runCatching { session.mseVideoOut?.flush() }
+                    runCatching { session.mseAudioOut?.flush() }
+                    session.lastFlushAtMs = now
+                }
             } catch (e: Exception) {
                 android.util.Log.e("StripchatRecorder", "MSE chunk write failed track=$trackKind", e)
             }
@@ -395,6 +458,11 @@ class StripchatStreamRecordingStore(private val context: Context) {
                     android.util.Log.i("StripchatRecorder", "first media chunk written bytes=${bytes.size}")
                 }
                 session.bytesWritten += bytes.size
+                val now = System.currentTimeMillis()
+                if (now - session.lastFlushAtMs >= StripchatRecordingRecoveryHelper.PERIODIC_FLUSH_INTERVAL_MS) {
+                    runCatching { stream.flush() }
+                    session.lastFlushAtMs = now
+                }
                 true
             } catch (e: Exception) {
                 android.util.Log.e("StripchatRecorder", "direct recording chunk failed", e)
@@ -572,14 +640,7 @@ class StripchatStreamRecordingStore(private val context: Context) {
 
             val message: String
             if (completed) {
-                if (Build.VERSION.SDK_INT >= 29) {
-                    context.contentResolver.update(
-                        uri,
-                        ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
-                        null,
-                        null
-                    )
-                }
+                publishPendingUri(uri)
                 val actualSize = finalizedBytes.takeIf { it > 0L }
                     ?: queryFileSize(uri).takeIf { it > 0L }
                     ?: session.bytesWritten
@@ -709,9 +770,14 @@ class StripchatStreamRecordingStore(private val context: Context) {
     }
 
     private fun deleteMseTempFiles(session: RecordingSession) {
+        runCatching { session.metaFile?.delete() }
+        runCatching {
+            session.metaFile?.let { File(it.parentFile, "${it.name}.tmp").delete() }
+        }
         runCatching { session.mseMuxedFile?.delete() }
         runCatching { session.mseVideoFile?.delete() }
         runCatching { session.mseAudioFile?.delete() }
+        session.metaFile = null
         session.mseMuxedFile = null
         session.mseVideoFile = null
         session.mseAudioFile = null
@@ -743,11 +809,30 @@ class StripchatStreamRecordingStore(private val context: Context) {
         val video = session.mseVideoFile?.takeIf { session.mseVideoHasInit && session.mseVideoBytes > 0L && it.exists() }
         val audio = session.mseAudioFile?.takeIf { session.mseAudioHasInit && session.mseAudioBytes > 0L && it.exists() }
         if (muxed == null && video == null) return 0L
+        return remuxFilesToUri(
+            outputUri = session.outputUri,
+            muxed = muxed,
+            video = video,
+            audio = audio,
+            durationMs = durationMs,
+            fallbackSize = session.bytesWritten,
+        )
+    }
+
+    private fun remuxFilesToUri(
+        outputUri: Uri,
+        muxed: File?,
+        video: File?,
+        audio: File?,
+        durationMs: Long,
+        fallbackSize: Long = 0L,
+    ): Long {
+        if (muxed == null && video == null) return 0L
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             var directStatSize = 0L
             val directOk = runCatching {
-                context.contentResolver.openFileDescriptor(session.outputUri, "rw")?.use { pfd ->
+                context.contentResolver.openFileDescriptor(outputUri, "rw")?.use { pfd ->
                     val muxer = MediaMuxer(pfd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
                     val ok = when {
                         muxed != null -> remuxSingleFileToMuxer(muxed, muxer)
@@ -761,9 +846,9 @@ class StripchatStreamRecordingStore(private val context: Context) {
                 android.util.Log.w("StripchatRecorder", "direct MediaMuxer fd write failed, fallback to temp file", it)
             }.getOrDefault(false)
             if (directOk) {
-                val finalSize = queryFileSize(session.outputUri).takeIf { it > 0L }
+                val finalSize = queryFileSize(outputUri).takeIf { it > 0L }
                     ?: directStatSize.takeIf { it > 0L }
-                    ?: session.bytesWritten
+                    ?: fallbackSize
                 android.util.Log.i(
                     "StripchatRecorder",
                     "MSE lossless remux direct-fd ok size=$finalSize muxed=${muxed != null} audio=${audio != null}"
@@ -782,7 +867,7 @@ class StripchatStreamRecordingStore(private val context: Context) {
             }
             val remuxSize = remuxOut.length()
             if (remuxed && remuxSize > 0L) {
-                context.contentResolver.openOutputStream(session.outputUri, "rwt")?.use { dest ->
+                context.contentResolver.openOutputStream(outputUri, "rwt")?.use { dest ->
                     remuxOut.inputStream().buffered().use { src -> src.copyTo(dest, 1024 * 1024) }
                 } ?: return 0L
                 android.util.Log.i(
@@ -798,11 +883,300 @@ class StripchatStreamRecordingStore(private val context: Context) {
         }
 
         val fallbackSource = muxed ?: video ?: return 0L
-        context.contentResolver.openOutputStream(session.outputUri, "rwt")?.use { dest ->
+        context.contentResolver.openOutputStream(outputUri, "rwt")?.use { dest ->
             fallbackSource.inputStream().buffered().use { src -> src.copyTo(dest, 1024 * 1024) }
         } ?: return 0L
-        runCatching { finalizeFragmentedMp4(session.outputUri, durationMs) }
-        return queryFileSize(session.outputUri).takeIf { it > 0L } ?: fallbackSource.length()
+        runCatching { finalizeFragmentedMp4(outputUri, durationMs) }
+        return queryFileSize(outputUri).takeIf { it > 0L } ?: fallbackSource.length()
+    }
+
+    /**
+     * APP 啟動時於背景掃描因閃退、系統殺掉或強制關閉而遺留的未封裝錄影檔並自動補封裝救回，
+     * 同時清理無有效影音內容的空暫存與卡死之下載紀錄。
+     */
+    fun recoverOrphanedRecordingsAsync() {
+        if (!recoveryStarted.compareAndSet(false, true)) return
+        finalizeExecutor.execute {
+            runCatching {
+                val activeTempPaths = HashSet<String>()
+                val activeRecordIds = HashSet<String>()
+                synchronized(this@StripchatStreamRecordingStore) {
+                    val liveSessions = buildList {
+                        activeSession?.let(::add)
+                        addAll(multiSessions.values)
+                    }
+                    liveSessions.forEach { s ->
+                        s.metaFile?.absolutePath?.let(activeTempPaths::add)
+                        s.mseMuxedFile?.absolutePath?.let(activeTempPaths::add)
+                        s.mseVideoFile?.absolutePath?.let(activeTempPaths::add)
+                        s.mseAudioFile?.absolutePath?.let(activeTempPaths::add)
+                        s.recordId?.takeIf { it.isNotBlank() }?.let(activeRecordIds::add)
+                    }
+                }
+
+                var recoveredCount = 0
+                val handledRecordIds = HashSet<String>(activeRecordIds)
+
+                // 第一波：掃描 filesDir/stripchat_pending_rec 下的 meta.json 與暫存軌道
+                val pendingDir = pendingRecoveryDir()
+                val metaFiles = pendingDir.listFiles { file ->
+                    file.isFile && file.name.startsWith("stripchat-mse-meta-") && file.name.endsWith(".json")
+                }?.sortedBy { it.lastModified() }.orEmpty()
+
+                metaFiles.forEach { metaFile ->
+                    if (metaFile.absolutePath in activeTempPaths) return@forEach
+                    val json = runCatching { JSONObject(metaFile.readText(Charsets.UTF_8)) }.getOrNull()
+                    if (json == null) {
+                        metaFile.delete()
+                        return@forEach
+                    }
+                    val fileName = json.optString("fileName").ifBlank { buildFileName("https://stripchat.com/recovered", "mp4") }
+                    val outputUriStr = json.optString("outputUri")
+                    val recordId = json.optString("recordId").takeIf { it.isNotBlank() }
+                    val sourceUrl = json.optString("sourceUrl").ifBlank { "https://stripchat.com/" }
+                    val startedAtMs = json.optLong("startedAtMs", metaFile.lastModified())
+                    val muxedFile = json.optString("muxedFile").takeIf { it.isNotBlank() }?.let { File(pendingDir, it) }
+                    val videoFile = json.optString("videoFile").takeIf { it.isNotBlank() }?.let { File(pendingDir, it) }
+                    val audioFile = json.optString("audioFile").takeIf { it.isNotBlank() }?.let { File(pendingDir, it) }
+
+                    val filesInActive = listOfNotNull(muxedFile, videoFile, audioFile).any {
+                        it.absolutePath in activeTempPaths
+                    }
+                    if (filesInActive) return@forEach
+                    if (recordId != null) handledRecordIds.add(recordId)
+
+                    val validMuxed = muxedFile?.takeIf(::isRecoverableMp4Track)
+                    val validVideo = videoFile?.takeIf(::isRecoverableMp4Track)
+                    val validAudio = audioFile?.takeIf(::isRecoverableMp4Track)
+                    val oldUri = outputUriStr.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+
+                    if (validMuxed != null || validVideo != null) {
+                        val existingRecord = recordId?.let { id ->
+                            DownloadRepository.list(context).firstOrNull { it.id == id }
+                        }
+                        if (existingRecord != null) {
+                            DownloadRepository.update(context, existingRecord.id) {
+                                it.copy(
+                                    status = DownloadRepository.STATUS_DOWNLOADING,
+                                    progress = 95,
+                                    message = "偵測到異常中斷，自動補封裝中…"
+                                )
+                            }
+                        }
+
+                        val targetUri = oldUri?.takeIf(::isUriWritable) ?: createPendingVideo(fileName, "video/mp4")
+                        val durationMs = (maxOf(
+                            validMuxed?.lastModified() ?: 0L,
+                            validVideo?.lastModified() ?: 0L,
+                            System.currentTimeMillis()
+                        ) - startedAtMs).coerceAtLeast(1_000L)
+
+                        val writtenBytes = runCatching {
+                            remuxFilesToUri(targetUri, validMuxed, validVideo, validAudio, durationMs)
+                        }.onFailure {
+                            android.util.Log.w("StripchatRecorder", "recovery remux failed for $fileName", it)
+                        }.getOrDefault(0L)
+
+                        if (writtenBytes > 0L) {
+                            publishPendingUri(targetUri)
+                            val targetRecordId = existingRecord?.id ?: DownloadRepository.create(
+                                context,
+                                fileName.substringBeforeLast('.'),
+                                sourceUrl = "stream-recording:$sourceUrl",
+                                referer = sourceUrl,
+                                cookieSourceUrl = sourceUrl
+                            ).id
+                            DownloadRepository.update(context, targetRecordId) {
+                                it.copy(
+                                    status = DownloadRepository.STATUS_COMPLETED,
+                                    progress = 100,
+                                    message = "異常中斷已自動救回 · 封裝完成",
+                                    fileName = fileName,
+                                    fileUri = targetUri.toString(),
+                                    fileSizeBytes = writtenBytes,
+                                    mimeType = "video/mp4",
+                                    completedAt = System.currentTimeMillis()
+                                )
+                            }
+                            recoveredCount++
+                            android.util.Log.i("StripchatRecorder", "Recovered interrupted recording: $fileName size=$writtenBytes")
+                        } else {
+                            runCatching { context.contentResolver.delete(targetUri, null, null) }
+                            if (existingRecord != null) {
+                                DownloadRepository.update(context, existingRecord.id) {
+                                    it.copy(
+                                        status = DownloadRepository.STATUS_FAILED,
+                                        progress = 0,
+                                        message = "異常中斷錄影無法修復"
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        if (oldUri != null) {
+                            runCatching { context.contentResolver.delete(oldUri, null, null) }
+                        }
+                        if (recordId != null) {
+                            val existing = DownloadRepository.list(context).firstOrNull { it.id == recordId }
+                            if (existing != null && existing.status == DownloadRepository.STATUS_DOWNLOADING) {
+                                DownloadRepository.remove(context, recordId)
+                            }
+                        }
+                    }
+
+                    metaFile.delete()
+                    File(metaFile.parentFile, "${metaFile.name}.tmp").delete()
+                    muxedFile?.delete()
+                    videoFile?.delete()
+                    audioFile?.delete()
+                }
+
+                // 第二波：相容救回舊版遺留在 cacheDir 且不在 meta 中的孤兒檔
+                val cacheFiles = context.cacheDir.listFiles { file ->
+                    file.isFile && file.name.startsWith("stripchat-mse-") && file.name.endsWith(".mp4")
+                }.orEmpty()
+                val legacyGroups = StripchatRecordingRecoveryHelper.groupLegacyCacheFileNames(cacheFiles.map { it.name })
+                legacyGroups.forEach { group ->
+                    val muxedFile = group.muxedName?.let { File(context.cacheDir, it) }
+                    val videoFile = group.videoName?.let { File(context.cacheDir, it) }
+                    val audioFile = group.audioName?.let { File(context.cacheDir, it) }
+                    val filesInActive = listOfNotNull(muxedFile, videoFile, audioFile).any {
+                        it.absolutePath in activeTempPaths
+                    }
+                    if (filesInActive) return@forEach
+
+                    val validMuxed = muxedFile?.takeIf(::isRecoverableMp4Track)
+                    val validVideo = videoFile?.takeIf(::isRecoverableMp4Track)
+                    val validAudio = audioFile?.takeIf(::isRecoverableMp4Track)
+                    if (validMuxed != null || validVideo != null) {
+                        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(group.timestampMs))
+                        val fileName = "Stripchat_Recovered_$stamp.mp4"
+                        val targetUri = createPendingVideo(fileName, "video/mp4")
+                        val durationMs = (maxOf(
+                            validMuxed?.lastModified() ?: 0L,
+                            validVideo?.lastModified() ?: 0L,
+                            group.timestampMs + 1_000L
+                        ) - group.timestampMs).coerceAtLeast(1_000L)
+                        val writtenBytes = runCatching {
+                            remuxFilesToUri(targetUri, validMuxed, validVideo, validAudio, durationMs)
+                        }.getOrDefault(0L)
+                        if (writtenBytes > 0L) {
+                            publishPendingUri(targetUri)
+                            val recId = DownloadRepository.create(
+                                context,
+                                fileName.substringBeforeLast('.'),
+                                sourceUrl = "stream-recording:https://stripchat.com/",
+                                referer = "https://stripchat.com/",
+                                cookieSourceUrl = "https://stripchat.com/"
+                            ).id
+                            DownloadRepository.update(context, recId) {
+                                it.copy(
+                                    status = DownloadRepository.STATUS_COMPLETED,
+                                    progress = 100,
+                                    message = "異常中斷遺留錄影已自動救回",
+                                    fileName = fileName,
+                                    fileUri = targetUri.toString(),
+                                    fileSizeBytes = writtenBytes,
+                                    mimeType = "video/mp4",
+                                    completedAt = System.currentTimeMillis()
+                                )
+                            }
+                            recoveredCount++
+                            android.util.Log.i("StripchatRecorder", "Recovered legacy cache recording: $fileName size=$writtenBytes")
+                        } else {
+                            runCatching { context.contentResolver.delete(targetUri, null, null) }
+                        }
+                    }
+                    muxedFile?.delete()
+                    videoFile?.delete()
+                    audioFile?.delete()
+                }
+
+                // 清理沒有對應 meta.json 的殘留空暫存檔
+                pendingDir.listFiles()?.forEach { orphan ->
+                    if (orphan.isFile &&
+                        orphan.absolutePath !in activeTempPaths &&
+                        (System.currentTimeMillis() - orphan.lastModified()) > 15_000L
+                    ) {
+                        orphan.delete()
+                    }
+                }
+
+                // 第三波：收斂下載頁殘留且已無對應活躍 session 的「下載中」錄影條目
+                DownloadRepository.list(context).forEach { rec ->
+                    if (rec.status == DownloadRepository.STATUS_DOWNLOADING &&
+                        rec.sourceUrl.startsWith("stream-recording:") &&
+                        rec.id !in handledRecordIds
+                    ) {
+                        val recUri = rec.fileUri?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                        val size = recUri?.let { runCatching { queryFileSize(it) }.getOrDefault(0L) } ?: 0L
+                        if (recUri != null && size >= StripchatRecordingRecoveryHelper.MIN_RECOVERABLE_BYTES) {
+                            publishPendingUri(recUri)
+                            DownloadRepository.update(context, rec.id) {
+                                it.copy(
+                                    status = DownloadRepository.STATUS_COMPLETED,
+                                    progress = 100,
+                                    message = "異常中斷已自動救回",
+                                    fileSizeBytes = size,
+                                    completedAt = System.currentTimeMillis()
+                                )
+                            }
+                            recoveredCount++
+                        } else {
+                            if (recUri != null) {
+                                runCatching { context.contentResolver.delete(recUri, null, null) }
+                            }
+                            DownloadRepository.update(context, rec.id) {
+                                it.copy(
+                                    status = DownloadRepository.STATUS_FAILED,
+                                    progress = 0,
+                                    message = "程式異常中斷，未取得可恢復畫面"
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (recoveredCount > 0) {
+                    Handler(Looper.getMainLooper()).post {
+                        Toast.makeText(
+                            context,
+                            "已自動救回 $recoveredCount 部異常中斷的 Stripchat 錄影",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }.onFailure {
+                android.util.Log.e("StripchatRecorder", "orphan recovery pass failed", it)
+            }
+        }
+    }
+
+    private fun isRecoverableMp4Track(file: File): Boolean {
+        if (!file.exists() || !file.isFile) return false
+        if (file.length() < StripchatRecordingRecoveryHelper.MIN_RECOVERABLE_BYTES) return false
+        return runCatching {
+            val buf = ByteArray(12)
+            val read = FileInputStream(file).use { it.read(buf) }
+            read >= 8 && StripchatRecordingRecoveryHelper.hasValidMp4Header(buf)
+        }.getOrDefault(false)
+    }
+
+    private fun isUriWritable(uri: Uri): Boolean = runCatching {
+        context.contentResolver.openFileDescriptor(uri, "rw")?.use { true } ?: false
+    }.getOrDefault(false)
+
+    private fun publishPendingUri(uri: Uri) {
+        if (Build.VERSION.SDK_INT >= 29) {
+            runCatching {
+                context.contentResolver.update(
+                    uri,
+                    ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
+                    null,
+                    null
+                )
+            }
+        }
     }
 
     private fun remuxSingleFileToMuxer(sourceFile: File, muxer: MediaMuxer): Boolean {

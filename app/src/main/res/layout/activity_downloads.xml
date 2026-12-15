@@ -1,123 +1,136 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="#121212"
-    android:paddingStart="4dp"
-    android:paddingEnd="4dp"
-    android:paddingTop="6dp"
-    android:paddingBottom="4dp">
+    android:background="#1A1419">
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="42dp"
+        android:layout_height="54dp"
         android:orientation="horizontal"
         android:gravity="center_vertical"
-        android:paddingStart="4dp"
-        android:paddingEnd="4dp">
+        android:background="#221920"
+        android:paddingStart="10dp"
+        android:paddingEnd="8dp">
 
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_downloads_back"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
+            style="@style/Widget.JAV.ToolbarButton"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:minWidth="0dp"
             android:minHeight="0dp"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:backgroundTint="#2A2A2A"
-            android:textColor="#FFFFFF"
-            android:textSize="13sp"
-            android:text="←" />
+            android:padding="0dp"
+            android:contentDescription="返回"
+            android:text=""
+            app:cornerRadius="12dp"
+            app:icon="@drawable/ic_nav_back"
+            app:iconGravity="textStart"
+            app:iconPadding="0dp"
+            app:iconSize="20dp"
+            app:iconTint="#FFE4EE" />
 
         <TextView
             android:id="@+id/tv_downloads_title"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:layout_marginStart="8dp"
+            android:layout_marginStart="10dp"
             android:ellipsize="end"
             android:maxLines="1"
             android:text="下載相簿"
-            android:textColor="#FFFFFF"
+            android:textColor="#FFF5F8"
             android:textSize="17sp"
             android:textStyle="bold" />
 
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_toggle_captions"
             android:layout_width="wrap_content"
             android:layout_height="34dp"
-            android:layout_marginEnd="4dp"
+            android:layout_marginEnd="6dp"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:minWidth="0dp"
             android:minHeight="0dp"
-            android:paddingStart="9dp"
-            android:paddingEnd="9dp"
+            android:paddingStart="11dp"
+            android:paddingEnd="11dp"
+            app:cornerRadius="18dp"
+            app:backgroundTint="#D85A87"
             android:textAllCaps="false"
             android:textColor="#FFFFFF"
             android:textSize="11.5sp"
             android:text="🏷 標題" />
 
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_downloads_select"
-            android:layout_width="36dp"
-            android:layout_height="34dp"
-            android:layout_marginEnd="4dp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
+            style="@style/Widget.JAV.ToolbarButton"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginEnd="5dp"
             android:minWidth="0dp"
             android:minHeight="0dp"
-            android:paddingStart="0dp"
-            android:paddingEnd="0dp"
-            android:backgroundTint="#2A2A2A"
-            android:textColor="#FFFFFF"
-            android:textSize="14sp"
-            android:text="☑" />
+            android:padding="0dp"
+            android:contentDescription="批量選取"
+            android:text=""
+            app:cornerRadius="12dp"
+            app:icon="@drawable/ic_nav_check_box"
+            app:iconGravity="textStart"
+            app:iconPadding="0dp"
+            app:iconSize="19dp"
+            app:iconTint="#FFE4EE" />
 
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_toggle_view_mode"
-            android:layout_width="36dp"
-            android:layout_height="34dp"
-            android:layout_marginEnd="4dp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
+            style="@style/Widget.JAV.ToolbarButton"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginEnd="5dp"
             android:minWidth="0dp"
             android:minHeight="0dp"
-            android:paddingStart="0dp"
-            android:paddingEnd="0dp"
-            android:backgroundTint="#2A2A2A"
-            android:textColor="#FFFFFF"
-            android:textSize="14sp"
-            android:text="☰" />
+            android:padding="0dp"
+            android:contentDescription="切換檢視"
+            android:text=""
+            app:cornerRadius="12dp"
+            app:icon="@drawable/ic_nav_list"
+            app:iconGravity="textStart"
+            app:iconPadding="0dp"
+            app:iconSize="19dp"
+            app:iconTint="#FFE4EE" />
 
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_clear_download_records"
-            android:layout_width="36dp"
-            android:layout_height="34dp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
+            style="@style/Widget.JAV.ToolbarButton"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:minWidth="0dp"
             android:minHeight="0dp"
-            android:paddingStart="0dp"
-            android:paddingEnd="0dp"
-            android:backgroundTint="#2A2A2A"
-            android:textColor="#FFFFFF"
-            android:textSize="14sp"
-            android:text="↻" />
+            android:padding="0dp"
+            android:contentDescription="重新掃描"
+            android:text=""
+            app:cornerRadius="12dp"
+            app:icon="@drawable/ic_nav_refresh"
+            app:iconGravity="textStart"
+            app:iconPadding="0dp"
+            app:iconSize="19dp"
+            app:iconTint="#FFE4EE" />
 
         <ImageButton
             android:id="@+id/btn_download_player_settings"
-            android:layout_width="38dp"
-            android:layout_height="38dp"
-            android:padding="8dp"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:padding="9dp"
             android:src="@drawable/ic_player_choice"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:tint="#BB86FC"
+            android:tint="#F48FB1"
             android:contentDescription="播放器設定" />
     </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#382834" />
 
     <TextView
         android:id="@+id/tv_downloads_empty"
@@ -126,7 +139,7 @@
         android:layout_marginTop="48dp"
         android:gravity="center"
         android:text="尚無下載或本地影片"
-        android:textColor="#888888"
+        android:textColor="#A88D9A"
         android:textSize="16sp" />
 
     <androidx.recyclerview.widget.RecyclerView
@@ -134,68 +147,84 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
+        android:paddingStart="4dp"
+        android:paddingEnd="4dp"
         android:layout_marginTop="4dp"
         android:clipToPadding="false" />
 
     <LinearLayout
         android:id="@+id/ll_downloads_selection_bar"
         android:layout_width="match_parent"
-        android:layout_height="48dp"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:background="#212121"
-        android:paddingStart="6dp"
-        android:paddingEnd="6dp"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:background="#261B23"
         android:visibility="gone">
 
-        <Button
-            android:id="@+id/btn_dl_select_cancel"
-            android:layout_width="0dp"
-            android:layout_weight="0.9"
-            android:layout_height="36dp"
-            android:layout_marginEnd="6dp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:maxLines="1"
-            android:ellipsize="end"
-            android:backgroundTint="#757575"
-            android:textColor="#FFFFFF"
-            android:textSize="12.5sp"
-            android:text="取消" />
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#3E2C39" />
 
-        <Button
-            android:id="@+id/btn_dl_select_all"
-            android:layout_width="0dp"
-            android:layout_weight="1.05"
-            android:layout_height="36dp"
-            android:layout_marginEnd="6dp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:maxLines="1"
-            android:ellipsize="end"
-            android:backgroundTint="#1565C0"
-            android:textColor="#FFFFFF"
-            android:textSize="12.5sp"
-            android:text="全選" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp">
 
-        <Button
-            android:id="@+id/btn_dl_delete_selected"
-            android:layout_width="0dp"
-            android:layout_weight="1.35"
-            android:layout_height="36dp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:maxLines="1"
-            android:ellipsize="end"
-            android:backgroundTint="#D32F2F"
-            android:textColor="#FFFFFF"
-            android:textSize="12.5sp"
-            android:text="🗑 刪除(0)" />
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_dl_select_cancel"
+                android:layout_width="0dp"
+                android:layout_weight="0.9"
+                android:layout_height="38dp"
+                android:layout_marginEnd="6dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:maxLines="1"
+                android:ellipsize="end"
+                app:cornerRadius="12dp"
+                android:backgroundTint="#6E5664"
+                android:textColor="#FFFFFF"
+                android:textSize="12.5sp"
+                android:text="取消" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_dl_select_all"
+                android:layout_width="0dp"
+                android:layout_weight="1.05"
+                android:layout_height="38dp"
+                android:layout_marginEnd="6dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:maxLines="1"
+                android:ellipsize="end"
+                app:cornerRadius="12dp"
+                android:backgroundTint="#C76B98"
+                android:textColor="#FFFFFF"
+                android:textSize="12.5sp"
+                android:text="全選" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_dl_delete_selected"
+                android:layout_width="0dp"
+                android:layout_weight="1.35"
+                android:layout_height="38dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:maxLines="1"
+                android:ellipsize="end"
+                app:cornerRadius="12dp"
+                android:backgroundTint="#E05A6D"
+                android:textColor="#FFFFFF"
+                android:textSize="12.5sp"
+                android:text="🗑 刪除(0)" />
+        </LinearLayout>
     </LinearLayout>
 </LinearLayout>

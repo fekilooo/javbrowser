@@ -8,6 +8,7 @@ class JavBrowserApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         AppTelemetry.initialize(this)
+        StripchatStreamRecordingStore.getInstance(this).recoverOrphanedRecordingsAsync()
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, state: Bundle?) {
                 if (state != null) return

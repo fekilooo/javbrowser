@@ -282,7 +282,7 @@ class TodayNewActivity : LocalizedActivity() {
             val ivThumb: ImageView  = view.findViewById(R.id.iv_today_thumb)
             val tvTitle: TextView   = view.findViewById(R.id.tv_today_title)
             val tvMeta: TextView    = view.findViewById(R.id.tv_today_meta)
-            val btnBookmark: Button = view.findViewById(R.id.btn_today_bookmark)
+            val btnBookmark: com.google.android.material.button.MaterialButton = view.findViewById(R.id.btn_today_bookmark)
             val btnCrossSearch: Button = view.findViewById(R.id.btn_today_cross_search)
         }
 
@@ -332,11 +332,17 @@ class TodayNewActivity : LocalizedActivity() {
             }
         }
 
-        private fun refreshBookmarkBtn(btn: Button, item: VideoItem) {
+        private fun refreshBookmarkBtn(btn: com.google.android.material.button.MaterialButton, item: VideoItem) {
             val saved = favoritesManager.getFavorites().any { it.url == item.url }
-            btn.text = if (saved) "✅" else "📚"
+            btn.text = ""
+            btn.setIconResource(
+                if (saved) R.drawable.ic_nav_heart_filled else R.drawable.ic_nav_heart_outline
+            )
+            btn.iconTint = android.content.res.ColorStateList.valueOf(
+                android.graphics.Color.parseColor(if (saved) "#FFFFFF" else "#FFE4EE")
+            )
             btn.backgroundTintList = android.content.res.ColorStateList.valueOf(
-                android.graphics.Color.parseColor(if (saved) "#7B1FA2" else "#333333"))
+                android.graphics.Color.parseColor(if (saved) "#D85A87" else "#362833"))
         }
     }
 

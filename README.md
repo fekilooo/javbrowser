@@ -8,7 +8,15 @@
 
 JAV Browser combines a site-aware WebView browser with stream detection, an internal fullscreen player, external-player handoff, direct MP4/HLS downloads, a searchable bookmark library, local-video management, and cloud-updatable ad-filter rules.
 
-## Version 1.2.3
+## Version 1.2.4
+
+- **Stripchat monitoring:** configure up to 4, 6, or 9 tiles, save room presets, and browse the live board. Stage layout follows screen rotation, and each tile can be pinch-zoomed independently.
+- **Player controls:** resume from a saved position, customize seek intervals and playback speeds, and use gestures for brightness and volume.
+- **Interface refresh:** a rose theme, consistent navigation icons, and a two-column bookmark gallery with a list toggle.
+
+Download the APK from [Releases](https://github.com/fekilooo/javbrowser/releases/latest) and see the [Changelog](CHANGELOG.md) for the differences from 1.2.3.
+
+### Previous 1.2.3 improvements
 
 - **Stripchat multi-view:** monitor up to four bookmarked rooms, enlarge or replace individual tiles, choose one audio source, and start individual or batch stream recording. Prefer 720p or higher when available, with a highest-quality fallback.
 - **Recording improvements:** asynchronous finalization, stream keyframe checks, public-broadcast waiting/resume handling, and a black-screen privacy overlay with PIN access.

@@ -9,7 +9,7 @@
     <FrameLayout
         android:layout_width="0dp"
         android:layout_height="0dp"
-        android:background="#1E1E1E"
+        android:background="#251C23"
         app:layout_constraintDimensionRatio="1:1"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
@@ -84,7 +84,7 @@
             android:layout_height="3dp"
             android:layout_gravity="bottom"
             android:max="100"
-            android:progressTint="#BB86FC"
+            android:progressTint="#F48FB1"
             android:visibility="gone" />
 
         <View

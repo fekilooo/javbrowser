@@ -53,7 +53,8 @@ class FavoritesActivity : LocalizedActivity() {
     private lateinit var etSearch: android.widget.EditText
     private lateinit var btnHome: android.widget.Button
     private lateinit var btnFilter: android.widget.Button
-    private lateinit var btnSort: android.widget.Button
+    private lateinit var btnSort: com.google.android.material.button.MaterialButton
+    private lateinit var btnViewMode: com.google.android.material.button.MaterialButton
     private lateinit var btnMultiMonitor: android.widget.Button
 
     private enum class SortMode {
@@ -63,21 +64,36 @@ class FavoritesActivity : LocalizedActivity() {
         VOTES_DESC,  VOTES_ASC
     }
     private var sortMode = SortMode.DEFAULT
+    private var isGridMode = false
+    private lateinit var llQuickFilters: LinearLayout
     private lateinit var llActiveFilter: LinearLayout
     private lateinit var llFilterChips: com.google.android.material.chip.ChipGroup
     private lateinit var btnClearAllFilters: android.widget.Button
+    private lateinit var btnApplyDrawer: android.widget.Button
     private var filterBarGestureDetector: GestureDetector? = null
-    private lateinit var llFilterActors: LinearLayout
-    private lateinit var llFilterMaleActors: LinearLayout
+    private lateinit var cgFilterSources: com.google.android.material.chip.ChipGroup
+    private lateinit var cgFilterActors: com.google.android.material.chip.ChipGroup
+    private lateinit var cgFilterMaleActors: com.google.android.material.chip.ChipGroup
     private lateinit var llFilterGenres: LinearLayout
-    private lateinit var llFilterRatings: LinearLayout
-    private lateinit var llFilterVotes: LinearLayout
-    private lateinit var llFilterDates: LinearLayout
-    private lateinit var llFilterYears: LinearLayout
-    private lateinit var llFilterCustom: LinearLayout
+    private lateinit var cgFilterRatings: com.google.android.material.chip.ChipGroup
+    private lateinit var cgFilterVotes: com.google.android.material.chip.ChipGroup
+    private lateinit var cgFilterDates: com.google.android.material.chip.ChipGroup
+    private lateinit var cgFilterYears: com.google.android.material.chip.ChipGroup
+    private lateinit var cgFilterCustom: com.google.android.material.chip.ChipGroup
     private lateinit var etFemaleSearch: android.widget.EditText
     private lateinit var etMaleSearch: android.widget.EditText
     private lateinit var btnTagEditMode: android.widget.Button
+    private val drawerSectionExpanded = mutableMapOf(
+        "sources" to true,
+        "custom" to true,
+        "actors" to true,
+        "dates" to false,
+        "years" to false,
+        "male" to false,
+        "ratings" to false,
+        "votes" to false,
+        "genres" to false
+    )
     private var isFemaleExpanded = false
     private var isMaleExpanded = false
     private var isYearExpanded = false
@@ -196,18 +212,22 @@ class FavoritesActivity : LocalizedActivity() {
         btnHome = findViewById(R.id.btn_home)
         btnFilter = findViewById(R.id.btn_filter)
         btnSort = findViewById(R.id.btn_sort)
+        btnViewMode = findViewById(R.id.btn_view_mode)
         btnMultiMonitor = findViewById(R.id.btn_multi_monitor)
+        llQuickFilters = findViewById(R.id.ll_quick_filters)
         llActiveFilter = findViewById(R.id.ll_active_filter)
         llFilterChips = findViewById(R.id.ll_filter_chips)
         btnClearAllFilters = findViewById(R.id.btn_clear_all_filters)
-        llFilterActors = findViewById(R.id.ll_filter_actors)
-        llFilterMaleActors = findViewById(R.id.ll_filter_male_actors)
+        btnApplyDrawer = findViewById(R.id.btn_apply_drawer)
+        cgFilterSources = findViewById(R.id.cg_filter_sources)
+        cgFilterActors = findViewById(R.id.cg_filter_actors)
+        cgFilterMaleActors = findViewById(R.id.cg_filter_male_actors)
         llFilterGenres = findViewById(R.id.ll_filter_genres)
-        llFilterRatings = findViewById(R.id.ll_filter_ratings)
-        llFilterVotes = findViewById(R.id.ll_filter_votes)
-        llFilterDates = findViewById(R.id.ll_filter_dates)
-        llFilterYears = findViewById(R.id.ll_filter_years)
-        llFilterCustom = findViewById(R.id.ll_filter_custom)
+        cgFilterRatings = findViewById(R.id.cg_filter_ratings)
+        cgFilterVotes = findViewById(R.id.cg_filter_votes)
+        cgFilterDates = findViewById(R.id.cg_filter_dates)
+        cgFilterYears = findViewById(R.id.cg_filter_years)
+        cgFilterCustom = findViewById(R.id.cg_filter_custom)
         etFemaleSearch = findViewById(R.id.et_female_search)
         etMaleSearch = findViewById(R.id.et_male_search)
         btnTagEditMode = findViewById(R.id.btn_tag_edit_mode)
@@ -219,7 +239,6 @@ class FavoritesActivity : LocalizedActivity() {
         btnDeleteMode = findViewById(R.id.btn_delete_mode)
         loadCustomLabels()
 
-        recyclerView.layoutManager = LinearLayoutManager(this)
         adapter = FavoritesAdapter(mutableListOf()) { item ->
             // 廣播 URL 給 MainActivity
             val broadcastIntent = Intent(MainActivity.ACTION_LOAD_URL).apply {
@@ -235,11 +254,14 @@ class FavoritesActivity : LocalizedActivity() {
         FooterHelper.setup(this)
         setupHomeButton()
         setupFilterButton()
+        setupAccordionSections()
         setupSortButton()
+        setupViewModeButton()
         setupMultiMonitor()
         setupTagEditMode()
         setupDeleteMode()
         restoreUiState()
+        applyViewMode()
     }
 
     override fun onResume() {
@@ -280,6 +302,7 @@ class FavoritesActivity : LocalizedActivity() {
         val editor = prefs.edit()
         editor.putString("search", etSearch.text.toString())
         editor.putString("sort", sortMode.name)
+        editor.putBoolean("grid_mode", isGridMode)
         // 儲存所有 activeFilters
         editor.putStringSet("filter_types", activeFilters.keys.toSet())
         activeFilters.forEach { (type, values) ->
@@ -296,15 +319,8 @@ class FavoritesActivity : LocalizedActivity() {
         // 還原排序
         val sortName = prefs.getString("sort", SortMode.DEFAULT.name)
         sortMode = try { SortMode.valueOf(sortName!!) } catch (e: Exception) { SortMode.DEFAULT }
-        btnSort.text = when (sortMode) {
-            SortMode.DEFAULT     -> "↕"
-            SortMode.RATING_DESC -> "★↓"
-            SortMode.RATING_ASC  -> "★↑"
-            SortMode.DATE_DESC   -> "📅↓"
-            SortMode.DATE_ASC    -> "📅↑"
-            SortMode.VOTES_DESC  -> "👥↓"
-            SortMode.VOTES_ASC   -> "👥↑"
-        }
+        isGridMode = prefs.getBoolean("grid_mode", false)
+        updateSortButtonVisual(showToast = false)
         // 還原篩選
         activeFilters.clear()
         prefs.getStringSet("filter_types", emptySet())?.forEach { type ->
@@ -359,7 +375,7 @@ class FavoritesActivity : LocalizedActivity() {
     private fun updateTagEditModeButton() {
         btnTagEditMode.text = if (isTagEditMode) "✓" else "✎"
         btnTagEditMode.backgroundTintList = android.content.res.ColorStateList.valueOf(
-            Color.parseColor(if (isTagEditMode) "#2E7D32" else "#00838F")
+            Color.parseColor(if (isTagEditMode) "#5FA896" else "#D85A87")
         )
     }
 
@@ -383,10 +399,10 @@ class FavoritesActivity : LocalizedActivity() {
         btnSelectAll.text = if (total > 0 && selectedUrls.size == total) "取消全選" else "全選"
         btnDeleteSelected.text = "🗑刪除(${selectedUrls.size})"
 
-        val maxSlots = StripchatStreamRecordingStore.MAX_CONCURRENT_MULTI_SESSIONS
+        val maxSlots = StripchatStreamRecordingStore.configuredMaxMultiSessions(this)
         val stripchatSelectedCount = selectedUrls.count { isStripchatUrl(it) }
         btnMultiMonitorSelected.text = "📺監看($stripchatSelectedCount/$maxSlots)"
-        val tintHex = if (stripchatSelectedCount > maxSlots) "#E65100" else "#00897B"
+        val tintHex = if (stripchatSelectedCount > maxSlots) "#E07A5F" else "#D85A87"
         btnMultiMonitorSelected.backgroundTintList = android.content.res.ColorStateList.valueOf(
             android.graphics.Color.parseColor(tintHex)
         )
@@ -414,7 +430,7 @@ class FavoritesActivity : LocalizedActivity() {
             enterSelectionMode()
             android.widget.Toast.makeText(
                 this,
-                "請勾選 1～${StripchatStreamRecordingStore.MAX_CONCURRENT_MULTI_SESSIONS} 位 Stripchat 主播後按「📺 監看」",
+                "請勾選 1～${StripchatStreamRecordingStore.configuredMaxMultiSessions(this)} 位 Stripchat 主播後按「📺 監看」",
                 android.widget.Toast.LENGTH_SHORT
             ).show()
         }
@@ -435,16 +451,18 @@ class FavoritesActivity : LocalizedActivity() {
             android.widget.Toast.makeText(this, "多畫面監看僅支援 Stripchat 直播書籤", android.widget.Toast.LENGTH_SHORT).show()
             return
         }
-        val maxSlots = StripchatStreamRecordingStore.MAX_CONCURRENT_MULTI_SESSIONS
+        val maxSlots = StripchatStreamRecordingStore.configuredMaxMultiSessions(this)
         if (selectedStripchatItems.size > maxSlots) {
-            AlertDialog.Builder(this)
-                .setTitle("同時監看上限提醒")
-                .setMessage("為維持 720p+ 流暢畫質與穩定無損錄影，同時最多開啟 $maxSlots 個監看格（目前已勾選 ${selectedStripchatItems.size} 個）。")
-                .setPositiveButton("僅開啟前 $maxSlots 位") { _, _ ->
-                    startMultiMonitorWithItems(selectedStripchatItems.take(maxSlots))
-                }
-                .setNegativeButton("回去調整勾選", null)
-                .show()
+            RoseDialogHelper.showConfirm(
+                context = this,
+                title = "同時監看上限提醒",
+                message = "目前後台設定同時最多開啟 $maxSlots 個監看格（目前已勾選 ${selectedStripchatItems.size} 個，可於設定頁調整為 4／6／9 格）。",
+                positiveText = "僅開啟前 $maxSlots 位",
+                negativeText = "回去調整勾選",
+                isDestructive = false
+            ) {
+                startMultiMonitorWithItems(selectedStripchatItems.take(maxSlots))
+            }
             return
         }
         startMultiMonitorWithItems(selectedStripchatItems)
@@ -471,16 +489,42 @@ class FavoritesActivity : LocalizedActivity() {
             android.widget.Toast.makeText(this, "請先勾選書籤", android.widget.Toast.LENGTH_SHORT).show()
             return
         }
-        AlertDialog.Builder(this)
-            .setTitle("確認刪除")
-            .setMessage("確定要刪除 ${selectedUrls.size} 個書籤？")
-            .setPositiveButton("刪除") { _, _ ->
-                selectedUrls.forEach { url -> favoritesManager.removeFavorite(url) }
-                exitSelectionMode()
-                loadFavorites()
-            }
-            .setNegativeButton("取消", null)
-            .show()
+        RoseDialogHelper.showConfirm(
+            context = this,
+            title = "確認刪除",
+            message = "確定要刪除 ${selectedUrls.size} 個書籤？",
+            positiveText = "刪除",
+            negativeText = "取消",
+            isDestructive = true
+        ) {
+            selectedUrls.forEach { url -> favoritesManager.removeFavorite(url) }
+            exitSelectionMode()
+            loadFavorites()
+        }
+    }
+
+    private fun updateSortButtonVisual(showToast: Boolean) {
+        btnSort.text = ""
+        val active = sortMode != SortMode.DEFAULT
+        btnSort.backgroundTintList = android.content.res.ColorStateList.valueOf(
+            Color.parseColor(if (active) "#D85A87" else "#332631")
+        )
+        btnSort.iconTint = android.content.res.ColorStateList.valueOf(
+            Color.parseColor(if (active) "#FFFFFF" else "#FFE4EE")
+        )
+        val label = when (sortMode) {
+            SortMode.DEFAULT     -> "排序：預設順序"
+            SortMode.RATING_DESC -> "排序：評分高 → 低"
+            SortMode.RATING_ASC  -> "排序：評分低 → 高"
+            SortMode.DATE_DESC   -> "排序：日期新 → 舊"
+            SortMode.DATE_ASC    -> "排序：日期舊 → 新"
+            SortMode.VOTES_DESC  -> "排序：評價多 → 少"
+            SortMode.VOTES_ASC   -> "排序：評價少 → 多"
+        }
+        btnSort.contentDescription = label
+        if (showToast) {
+            android.widget.Toast.makeText(this, label, android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun setupSortButton() {
@@ -494,16 +538,64 @@ class FavoritesActivity : LocalizedActivity() {
                 SortMode.VOTES_DESC  -> SortMode.VOTES_ASC
                 SortMode.VOTES_ASC   -> SortMode.DEFAULT
             }
-            btnSort.text = when (sortMode) {
-                SortMode.DEFAULT     -> "↕"
-                SortMode.RATING_DESC -> "★↓"
-                SortMode.RATING_ASC  -> "★↑"
-                SortMode.DATE_DESC   -> "📅↓"
-                SortMode.DATE_ASC    -> "📅↑"
-                SortMode.VOTES_DESC  -> "👥↓"
-                SortMode.VOTES_ASC   -> "👥↑"
-            }
+            updateSortButtonVisual(showToast = true)
             applyFilters()
+        }
+    }
+
+    private fun setupViewModeButton() {
+        btnViewMode.setOnClickListener {
+            isGridMode = !isGridMode
+            applyViewMode()
+            getSharedPreferences("fav_ui_state", Context.MODE_PRIVATE)
+                .edit().putBoolean("grid_mode", isGridMode).apply()
+        }
+    }
+
+    private fun applyViewMode() {
+        recyclerView.layoutManager = if (isGridMode) {
+            androidx.recyclerview.widget.GridLayoutManager(this, 2)
+        } else {
+            LinearLayoutManager(this)
+        }
+        btnViewMode.setIconResource(
+            if (isGridMode) R.drawable.ic_nav_list else R.drawable.ic_nav_multi_grid
+        )
+        btnViewMode.backgroundTintList = android.content.res.ColorStateList.valueOf(
+            Color.parseColor(if (isGridMode) "#D85A87" else "#332631")
+        )
+        btnViewMode.iconTint = android.content.res.ColorStateList.valueOf(
+            Color.parseColor(if (isGridMode) "#FFFFFF" else "#FFE4EE")
+        )
+        adapter.notifyDataSetChanged()
+    }
+
+    private fun setupAccordionSections() {
+        val sections = listOf(
+            Triple("sources", R.id.header_section_sources, R.id.tv_arrow_sources to R.id.cg_filter_sources),
+            Triple("custom", R.id.header_section_custom, R.id.tv_arrow_custom to R.id.cg_filter_custom),
+            Triple("actors", R.id.header_section_actors, R.id.tv_arrow_actors to R.id.ll_body_actors),
+            Triple("dates", R.id.header_section_dates, R.id.tv_arrow_dates to R.id.cg_filter_dates),
+            Triple("years", R.id.header_section_years, R.id.tv_arrow_years to R.id.cg_filter_years),
+            Triple("male", R.id.header_section_male, R.id.tv_arrow_male to R.id.ll_body_male),
+            Triple("ratings", R.id.header_section_ratings, R.id.tv_arrow_ratings to R.id.cg_filter_ratings),
+            Triple("votes", R.id.header_section_votes, R.id.tv_arrow_votes to R.id.cg_filter_votes),
+            Triple("genres", R.id.header_section_genres, R.id.tv_arrow_genres to R.id.ll_filter_genres)
+        )
+        sections.forEach { (key, headerId, pair) ->
+            val header = findViewById<View>(headerId)
+            val arrow = findViewById<TextView>(pair.first)
+            val body = findViewById<View>(pair.second)
+            val sync = {
+                val expanded = drawerSectionExpanded[key] == true
+                body.visibility = if (expanded) View.VISIBLE else View.GONE
+                arrow.text = if (expanded) "▴" else "▾"
+            }
+            sync()
+            header.setOnClickListener {
+                drawerSectionExpanded[key] = !(drawerSectionExpanded[key] ?: false)
+                sync()
+            }
         }
     }
 
@@ -511,11 +603,14 @@ class FavoritesActivity : LocalizedActivity() {
         btnFilter.setOnClickListener {
             drawerLayout.openDrawer(androidx.core.view.GravityCompat.START)
         }
+        btnApplyDrawer.setOnClickListener {
+            drawerLayout.closeDrawers()
+        }
         btnClearAllFilters.setOnClickListener {
             clearFilter()
             etSearch.setText("")
             sortMode = SortMode.DEFAULT
-            btnSort.text = "↕"
+            updateSortButtonVisual(showToast = false)
             drawerLayout.closeDrawers()
         }
         filterBarGestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
@@ -753,6 +848,7 @@ class FavoritesActivity : LocalizedActivity() {
             applyFilters()
         } else {
             adapter.notifyUrlChanged(url)
+            updateQuickFilterBar()
             buildFilterDrawer(lastBuildResult)
         }
     }
@@ -936,13 +1032,16 @@ class FavoritesActivity : LocalizedActivity() {
             launchLocalVideo(files.first())
             return
         }
-        AlertDialog.Builder(this)
-            .setTitle("選擇本地影片")
-            .setItems(files.map { it.fileName }.toTypedArray()) { _, index ->
-                launchLocalVideo(files[index])
-            }
-            .setNegativeButton("取消", null)
-            .show()
+        RoseDialogHelper.showActionMenu(
+            context = this,
+            title = "選擇本地影片",
+            actions = files.map { file ->
+                RoseDialogHelper.RoseAction(label = "▶ ${file.fileName}", isPrimary = true) {
+                    launchLocalVideo(file)
+                }
+            },
+            cancelText = "取消"
+        )
     }
 
     private fun enrichFc2Favorite(item: FavoriteItem, canonicalCode: String) {
@@ -1026,13 +1125,13 @@ class FavoritesActivity : LocalizedActivity() {
             }
         }
 
-        // ── 自訂標籤區段 ────────────────────────────────────────────────
-        llFilterCustom.removeAllViews()
+        // ── 狀態與來源區段 ──────────────────────────────────────────────
+        cgFilterSources.removeAllViews()
         sourceFilters.forEach { source ->
             val count = allFavorites.count { matchesSourceFilter(it, source.key) }
             val isActive = activeFilters["source"]?.contains(source.key) == true
             if (count > 0 || isActive) {
-                llFilterCustom.addView(
+                cgFilterSources.addView(
                     makeFilterChip("${source.label} ($count)", "#5D4037", "#EFEBE9", "source", source.key) {
                         setFilter("source", source.key)
                     }
@@ -1042,7 +1141,7 @@ class FavoritesActivity : LocalizedActivity() {
         val fc2Count = allFavorites.count(::isFc2Favorite)
         val fc2FilterActive = activeFilters["fc2"]?.contains("fc2") == true
         if (fc2Count > 0 || fc2FilterActive) {
-            llFilterCustom.addView(
+            cgFilterSources.addView(
                 makeFilterChip("FC2 ($fc2Count)", "#6A1B9A", "#F3E5F5", "fc2", "fc2") {
                     setFilter("fc2", "fc2")
                 }
@@ -1053,7 +1152,7 @@ class FavoritesActivity : LocalizedActivity() {
         }
         val liveFilterActive = activeFilters["stripchat_live"]?.contains("live") == true
         if (liveCount > 0 || liveFilterActive) {
-            llFilterCustom.addView(
+            cgFilterSources.addView(
                 makeFilterChip(
                     LanguageManager.text(this, "● LIVE中 ($liveCount)", "● LIVE ($liveCount)"),
                     "#B71C1C",
@@ -1064,15 +1163,18 @@ class FavoritesActivity : LocalizedActivity() {
             )
         }
         val localCount = allFavorites.count { localVideosFor(it).isNotEmpty() }
-        llFilterCustom.addView(
+        cgFilterSources.addView(
             makeFilterChip(
-                LanguageManager.text(this, "本地影片 ($localCount)", "Local Videos ($localCount)"),
+                LanguageManager.text(this, "本地影片 ($localCount)", "Local ($localCount)"),
                 "#1B5E20",
                 "#E8F5E9",
                 "local",
                 "available"
             ) { setFilter("local", "available") }
         )
+
+        // ── 自訂標籤區段 ────────────────────────────────────────────────
+        cgFilterCustom.removeAllViews()
         val allCustomTags = linkedSetOf<String>().apply {
             addAll(customLabels.sorted())
             allFavorites.flatMapTo(this) { visibleCustomTags(it) }
@@ -1085,31 +1187,40 @@ class FavoritesActivity : LocalizedActivity() {
                 setFilter("custom", label)
             }
             chip.setOnLongClickListener {
-                AlertDialog.Builder(this)
-                    .setTitle("移除常用標籤「$label」？")
-                    .setPositiveButton("刪除") { _, _ ->
-                        customLabels.remove(label)
-                        saveCustomLabels()
-                        updateActiveFilterBar()
-                        buildFilterDrawer()
-                        applyFilters()
-                    }
-                    .setNegativeButton("取消", null)
-                    .show()
+                RoseDialogHelper.showConfirm(
+                    context = this,
+                    title = "移除常用標籤",
+                    message = "確定要移除常用標籤「$label」？",
+                    positiveText = "刪除",
+                    negativeText = "取消",
+                    isDestructive = true
+                ) {
+                    customLabels.remove(label)
+                    saveCustomLabels()
+                    updateActiveFilterBar()
+                    buildFilterDrawer()
+                    applyFilters()
+                }
                 true
             }
-            llFilterCustom.addView(chip)
+            cgFilterCustom.addView(chip)
         }
-        llFilterCustom.addView(TextView(this).apply {
+        val density = resources.displayMetrics.density
+        cgFilterCustom.addView(TextView(this).apply {
             text = "+ 新增標籤"
-            textSize = 13f
-            setTextColor(android.graphics.Color.parseColor("#006064"))
-            setPadding(48, 16, 48, 16)
+            textSize = 12f
+            setTextColor(android.graphics.Color.parseColor("#F48FB1"))
+            setPadding((density * 11).toInt(), (density * 5).toInt(), (density * 11).toInt(), (density * 5).toInt())
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.TRANSPARENT)
+                setStroke((density * 1).toInt(), Color.parseColor("#6A4B5C"))
+                cornerRadius = density * 14f
+            }
             setOnClickListener { showAddCustomLabelDialog() }
         })
 
         // 加入日期區段
-        llFilterDates.removeAllViews()
+        cgFilterDates.removeAllViews()
         val cal = java.util.Calendar.getInstance().apply {
             set(java.util.Calendar.HOUR_OF_DAY, 0)
             set(java.util.Calendar.MINUTE, 0)
@@ -1126,12 +1237,12 @@ class FavoritesActivity : LocalizedActivity() {
         ).forEach { (label, value, count) ->
             val isActive = activeFilters["date"]?.contains(value) == true
             if (count > 0 || isActive) {
-                llFilterDates.addView(makeFilterChip("$label ($count)", "#4527A0", "#EDE7F6", "date", value) {
+                cgFilterDates.addView(makeFilterChip("$label ($count)", "#4527A0", "#EDE7F6", "date", value) {
                     setFilter("date", value)
                 })
             }
         }
-        if (llFilterDates.childCount == 0) llFilterDates.addView(makeNoDataLabel("最近無新書籤"))
+        if (cgFilterDates.childCount == 0) cgFilterDates.addView(makeNoDataLabel("最近無新書籤"))
 
         // 上市年份
         val allYears = mutableMapOf<String, Int>()
@@ -1139,7 +1250,7 @@ class FavoritesActivity : LocalizedActivity() {
             val yr = item.releaseDate?.take(4)
             if (!yr.isNullOrEmpty() && yr.all { it.isDigit() }) allYears[yr] = (allYears[yr] ?: 0) + 1
         }
-        llFilterYears.removeAllViews()
+        cgFilterYears.removeAllViews()
         val visibleYears = allYears.keys.filter { yr ->
             (yearCount[yr] ?: 0) > 0 || activeFilters["year"]?.contains(yr) == true
         }.sortedDescending()
@@ -1148,32 +1259,24 @@ class FavoritesActivity : LocalizedActivity() {
         val yearsToShow = if (showAllYears) visibleYears else visibleYears.take(yearLimit)
         yearsToShow.forEach { yr ->
             val count = yearCount[yr] ?: 0
-            llFilterYears.addView(makeFilterChip("$yr ($count)", "#4527A0", "#EDE7F6", "year", yr) {
+            cgFilterYears.addView(makeFilterChip("$yr ($count)", "#4527A0", "#EDE7F6", "year", yr) {
                 setFilter("year", yr)
             })
         }
         if (!showAllYears) {
             val moreCount = visibleYears.size - yearLimit
-            llFilterYears.addView(TextView(this).apply {
-                text = LanguageManager.text(this@FavoritesActivity, "更多 ($moreCount) ▼", "More ($moreCount) ▼")
-                textSize = 13f
-                setTextColor(android.graphics.Color.parseColor("#4527A0"))
-                setPadding(48, 16, 48, 16)
-                setOnClickListener { isYearExpanded = true; buildFilterDrawer(lastBuildResult) }
+            cgFilterYears.addView(makeExpandTogglePill(LanguageManager.text(this, "更多 ($moreCount) ▾", "More ($moreCount) ▾")) {
+                isYearExpanded = true; buildFilterDrawer(lastBuildResult)
             })
         } else if (isYearExpanded && visibleYears.size > yearLimit) {
-            llFilterYears.addView(TextView(this).apply {
-                text = LanguageManager.text(this@FavoritesActivity, "收起 ▲", "Collapse ▲")
-                textSize = 13f
-                setTextColor(android.graphics.Color.parseColor("#4527A0"))
-                setPadding(48, 16, 48, 16)
-                setOnClickListener { isYearExpanded = false; buildFilterDrawer(lastBuildResult) }
+            cgFilterYears.addView(makeExpandTogglePill(LanguageManager.text(this, "收起 ▴", "Collapse ▴")) {
+                isYearExpanded = false; buildFilterDrawer(lastBuildResult)
             })
         }
-        if (llFilterYears.childCount == 0) llFilterYears.addView(makeNoDataLabel("尚無年份資料"))
+        if (cgFilterYears.childCount == 0) cgFilterYears.addView(makeNoDataLabel("尚無年份資料"))
 
         // 女優（含搜尋 + 更多按鈕）
-        llFilterActors.removeAllViews()
+        cgFilterActors.removeAllViews()
         val femaleSearch = etFemaleSearch.text.toString().trim().lowercase()
         val femaleChips = allFemale.keys
             .filter { actor ->
@@ -1187,32 +1290,24 @@ class FavoritesActivity : LocalizedActivity() {
         val femaleVisible = if (showAllFemale) femaleChips else femaleChips.take(femaleLimit)
         femaleVisible.forEach { actor ->
             val count = femaleCount[actor] ?: 0
-            llFilterActors.addView(makeFilterChip("$actor ($count)", "#C2185B", "#FCE4EC", "actor", actor) {
+            cgFilterActors.addView(makeFilterChip("$actor ($count)", "#C2185B", "#FCE4EC", "actor", actor) {
                 setFilter("actor", actor)
             })
         }
         if (!showAllFemale) {
             val moreCount = femaleChips.size - femaleLimit
-            llFilterActors.addView(TextView(this).apply {
-                text = "更多 ($moreCount) ▼"
-                textSize = 13f
-                setTextColor(android.graphics.Color.parseColor("#C2185B"))
-                setPadding(48, 16, 48, 16)
-                setOnClickListener { isFemaleExpanded = true; buildFilterDrawer(lastBuildResult) }
+            cgFilterActors.addView(makeExpandTogglePill("更多 ($moreCount) ▾") {
+                isFemaleExpanded = true; buildFilterDrawer(lastBuildResult)
             })
         } else if (isFemaleExpanded && femaleChips.size > femaleLimit) {
-            llFilterActors.addView(TextView(this).apply {
-                text = "收起 ▲"
-                textSize = 13f
-                setTextColor(android.graphics.Color.parseColor("#C2185B"))
-                setPadding(48, 16, 48, 16)
-                setOnClickListener { isFemaleExpanded = false; buildFilterDrawer(lastBuildResult) }
+            cgFilterActors.addView(makeExpandTogglePill("收起 ▴") {
+                isFemaleExpanded = false; buildFilterDrawer(lastBuildResult)
             })
         }
-        if (llFilterActors.childCount == 0) llFilterActors.addView(makeNoDataLabel(LanguageManager.text(this, "尚無女優資料", "No actress data")))
+        if (cgFilterActors.childCount == 0) cgFilterActors.addView(makeNoDataLabel(LanguageManager.text(this, "尚無女優資料", "No actress data")))
 
         // 男優（含搜尋 + 更多按鈕）
-        llFilterMaleActors.removeAllViews()
+        cgFilterMaleActors.removeAllViews()
         val maleSearch = etMaleSearch.text.toString().trim().lowercase()
         val maleChips = allMale.keys
             .filter { actor ->
@@ -1226,32 +1321,24 @@ class FavoritesActivity : LocalizedActivity() {
         val maleVisible = if (showAllMale) maleChips else maleChips.take(maleLimit)
         maleVisible.forEach { actor ->
             val count = maleCount[actor] ?: 0
-            llFilterMaleActors.addView(makeFilterChip("$actor ($count)", "#1565C0", "#E3F2FD", "actor", actor) {
+            cgFilterMaleActors.addView(makeFilterChip("$actor ($count)", "#1565C0", "#E3F2FD", "actor", actor) {
                 setFilter("actor", actor)
             })
         }
         if (!showAllMale) {
             val moreCount = maleChips.size - maleLimit
-            llFilterMaleActors.addView(TextView(this).apply {
-                text = LanguageManager.text(this@FavoritesActivity, "更多 ($moreCount) ▼", "More ($moreCount) ▼")
-                textSize = 13f
-                setTextColor(android.graphics.Color.parseColor("#1565C0"))
-                setPadding(48, 16, 48, 16)
-                setOnClickListener { isMaleExpanded = true; buildFilterDrawer(lastBuildResult) }
+            cgFilterMaleActors.addView(makeExpandTogglePill(LanguageManager.text(this, "更多 ($moreCount) ▾", "More ($moreCount) ▾")) {
+                isMaleExpanded = true; buildFilterDrawer(lastBuildResult)
             })
         } else if (isMaleExpanded && maleChips.size > maleLimit) {
-            llFilterMaleActors.addView(TextView(this).apply {
-                text = LanguageManager.text(this@FavoritesActivity, "收起 ▲", "Collapse ▲")
-                textSize = 13f
-                setTextColor(android.graphics.Color.parseColor("#1565C0"))
-                setPadding(48, 16, 48, 16)
-                setOnClickListener { isMaleExpanded = false; buildFilterDrawer(lastBuildResult) }
+            cgFilterMaleActors.addView(makeExpandTogglePill(LanguageManager.text(this, "收起 ▴", "Collapse ▴")) {
+                isMaleExpanded = false; buildFilterDrawer(lastBuildResult)
             })
         }
-        if (llFilterMaleActors.childCount == 0) llFilterMaleActors.addView(makeNoDataLabel(LanguageManager.text(this, "尚無男優資料", "No actor data")))
+        if (cgFilterMaleActors.childCount == 0) cgFilterMaleActors.addView(makeNoDataLabel(LanguageManager.text(this, "尚無男優資料", "No actor data")))
 
         // 評分：靜態選項，count=0 且未選中則隱藏
-        llFilterRatings.removeAllViews()
+        cgFilterRatings.removeAllViews()
         listOf("4~5★" to "4", "3~4★" to "3", "2~3★" to "2").forEach { (label, value) ->
             val isActive = activeFilters["rating"]?.contains(value) == true
             val count = currentResult.count { item ->
@@ -1259,14 +1346,15 @@ class FavoritesActivity : LocalizedActivity() {
                 score != null && score >= (value.toDouble()) && score < (value.toDouble() + 1.0)
             }
             if (count > 0 || isActive) {
-                llFilterRatings.addView(makeFilterChip("$label ($count)", "#F57F17", "#FFF9C4", "rating", value) {
+                cgFilterRatings.addView(makeFilterChip("$label ($count)", "#F57F17", "#FFF9C4", "rating", value) {
                     setFilter("rating", value)
                 })
             }
         }
+        if (cgFilterRatings.childCount == 0) cgFilterRatings.addView(makeNoDataLabel("尚無評分資料"))
 
         // 評價人數：靜態選項，count=0 且未選中則隱藏
-        llFilterVotes.removeAllViews()
+        cgFilterVotes.removeAllViews()
         listOf(
             LanguageManager.text(this, "1000人以上", "1000+ ratings") to "1000",
             LanguageManager.text(this, "100~1000人", "100–1000 ratings") to "100",
@@ -1282,59 +1370,99 @@ class FavoritesActivity : LocalizedActivity() {
                 }
             }
             if (count > 0 || isActive) {
-                llFilterVotes.addView(makeFilterChip("$label ($count)", "#00695C", "#E0F2F1", "votes", value) {
+                cgFilterVotes.addView(makeFilterChip("$label ($count)", "#00695C", "#E0F2F1", "votes", value) {
                     setFilter("votes", value)
                 })
             }
         }
+        if (cgFilterVotes.childCount == 0) cgFilterVotes.addView(makeNoDataLabel("尚無評價人數資料"))
 
-        // 類別 — 分子類別顯示
+        // 類別 — 分子類別使用 ChipGroup 多欄膠囊
         val allGenres = mutableMapOf<String, Int>()
         allFavorites.forEach { item -> mergedGenres(item).forEach { g -> allGenres[g] = (allGenres[g] ?: 0) + 1 } }
         llFilterGenres.removeAllViews()
         val categorizedGenres = mutableSetOf<String>()
+        val hPad = (density * 12).toInt()
+        val vPad = (density * 6).toInt()
+        fun addGenreCategoryBlock(catTitle: String, genres: List<String>) {
+            llFilterGenres.addView(TextView(this).apply {
+                text = catTitle
+                textSize = 11.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(android.graphics.Color.parseColor("#D7BFC9"))
+                setBackgroundColor(android.graphics.Color.parseColor("#2A1F28"))
+                setPadding(hPad, vPad, hPad, vPad)
+            })
+            val cg = com.google.android.material.chip.ChipGroup(this).apply {
+                chipSpacingHorizontal = (density * 6).toInt()
+                chipSpacingVertical = (density * 6).toInt()
+                setPadding(hPad, vPad, hPad, vPad)
+            }
+            genres.forEach { genre ->
+                val count = genreCount[genre] ?: 0
+                cg.addView(makeFilterChip("${LanguageManager.genre(this, genre)} ($count)", "#1565C0", "#E3F2FD", "genre", genre) {
+                    setFilter("genre", genre)
+                })
+            }
+            llFilterGenres.addView(cg)
+        }
         GENRE_CATEGORIES.forEach { (catName, catGenres) ->
             categorizedGenres.addAll(catGenres)
             val visibleInCat = catGenres.filter { g ->
                 (genreCount[g] ?: 0) > 0 || activeFilters["genre"]?.contains(g) == true
             }.sortedByDescending { genreCount[it] ?: 0 }
-            if (visibleInCat.isEmpty()) return@forEach
-            llFilterGenres.addView(TextView(this).apply {
-                text = LanguageManager.genre(this@FavoritesActivity, catName)
-                textSize = 12f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(android.graphics.Color.parseColor("#455A64"))
-                setBackgroundColor(android.graphics.Color.parseColor("#ECEFF1"))
-                setPadding(16, 6, 16, 6)
-            })
-            visibleInCat.forEach { genre ->
-                val count = genreCount[genre] ?: 0
-                llFilterGenres.addView(makeFilterChip("${LanguageManager.genre(this, genre)} ($count)", "#1565C0", "#E3F2FD", "genre", genre) {
-                    setFilter("genre", genre)
-                })
+            if (visibleInCat.isNotEmpty()) {
+                addGenreCategoryBlock(LanguageManager.genre(this, catName), visibleInCat)
             }
         }
-        // 未分類的標籤
         val uncategorized = allGenres.keys.filter { g ->
             g !in categorizedGenres && ((genreCount[g] ?: 0) > 0 || activeFilters["genre"]?.contains(g) == true)
         }.sortedByDescending { genreCount[it] ?: 0 }
         if (uncategorized.isNotEmpty()) {
-            llFilterGenres.addView(TextView(this).apply {
-                text = LanguageManager.genre(this@FavoritesActivity, "其他")
-                textSize = 12f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(android.graphics.Color.parseColor("#455A64"))
-                setBackgroundColor(android.graphics.Color.parseColor("#ECEFF1"))
-                setPadding(16, 6, 16, 6)
-            })
-            uncategorized.forEach { genre ->
-                val count = genreCount[genre] ?: 0
-                llFilterGenres.addView(makeFilterChip("${LanguageManager.genre(this, genre)} ($count)", "#1565C0", "#E3F2FD", "genre", genre) {
-                    setFilter("genre", genre)
-                })
-            }
+            addGenreCategoryBlock(LanguageManager.genre(this, "其他"), uncategorized)
         }
         if (llFilterGenres.childCount == 0) llFilterGenres.addView(makeNoDataLabel(LanguageManager.text(this, "尚無類別資料", "No genre data")))
+
+        updateDrawerSectionTitles(
+            femaleCount = femaleChips.size,
+            maleCount = maleChips.size
+        )
+    }
+
+    private fun updateDrawerSectionTitles(femaleCount: Int, maleCount: Int) {
+        fun badge(count: Int): String = if (count > 0) " · 已選 $count" else ""
+        val sourcesSel = (activeFilters["source"]?.size ?: 0) +
+            (activeFilters["fc2"]?.size ?: 0) +
+            (activeFilters["stripchat_live"]?.size ?: 0) +
+            (activeFilters["local"]?.size ?: 0)
+        findViewById<TextView>(R.id.tv_title_sources).text = "📡 狀態與來源${badge(sourcesSel)}"
+        findViewById<TextView>(R.id.tv_title_custom).text = "🏷️ 自訂標籤${badge(activeFilters["custom"]?.size ?: 0)}"
+        val actorNamesSelected = activeFilters["actor"]?.count { !it.endsWith("♂") } ?: 0
+        val maleNamesSelected = activeFilters["actor"]?.count { it.endsWith("♂") } ?: 0
+        findViewById<TextView>(R.id.tv_title_actors).text = "👩 女優 ($femaleCount)${badge(actorNamesSelected)}"
+        findViewById<TextView>(R.id.tv_title_dates).text = "📅 加入日期${badge(activeFilters["date"]?.size ?: 0)}"
+        findViewById<TextView>(R.id.tv_title_years).text = "🗓 上市年份${badge(activeFilters["year"]?.size ?: 0)}"
+        findViewById<TextView>(R.id.tv_title_male).text = "👨 男優 ($maleCount)${badge(maleNamesSelected)}"
+        findViewById<TextView>(R.id.tv_title_ratings).text = "⭐ 評分${badge(activeFilters["rating"]?.size ?: 0)}"
+        findViewById<TextView>(R.id.tv_title_votes).text = "👥 評價人數${badge(activeFilters["votes"]?.size ?: 0)}"
+        findViewById<TextView>(R.id.tv_title_genres).text = "🏷 類別${badge(activeFilters["genre"]?.size ?: 0)}"
+    }
+
+    private fun makeExpandTogglePill(label: String, onClick: () -> Unit): TextView {
+        val density = resources.displayMetrics.density
+        return TextView(this).apply {
+            text = label
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(android.graphics.Color.parseColor("#F48FB1"))
+            setPadding((density * 11).toInt(), (density * 5).toInt(), (density * 11).toInt(), (density * 5).toInt())
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.parseColor("#2B1F28"))
+                setStroke((density * 1).toInt(), Color.parseColor("#6A4B5C"))
+                cornerRadius = density * 14f
+            }
+            setOnClickListener { onClick() }
+        }
     }
 
     private fun makeFilterChip(
@@ -1345,19 +1473,28 @@ class FavoritesActivity : LocalizedActivity() {
         filterValue: String,
         onClick: () -> Unit
     ): TextView {
+        val density = resources.displayMetrics.density
         return TextView(this).apply {
             text = label
-            textSize = 13f
-            setTextColor(android.graphics.Color.parseColor(textColor))
-            setPadding(48, 16, 48, 16)
+            textSize = 12f
+            setPadding((density * 11).toInt(), (density * 5).toInt(), (density * 11).toInt(), (density * 5).toInt())
             setOnClickListener { onClick() }
             val isActive = activeFilters[filterType]?.contains(filterValue) == true
             if (isActive) {
                 setTypeface(null, Typeface.BOLD)
-                setBackgroundColor(android.graphics.Color.parseColor(bgColor))
+                setTextColor(Color.WHITE)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(android.graphics.Color.parseColor("#D85A87"))
+                    cornerRadius = density * 14f
+                }
             } else {
                 setTypeface(null, Typeface.NORMAL)
-                setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                setTextColor(android.graphics.Color.parseColor("#EBD6DF"))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(android.graphics.Color.parseColor("#2D212B"))
+                    setStroke((density * 1).toInt(), android.graphics.Color.parseColor("#4B3746"))
+                    cornerRadius = density * 14f
+                }
             }
         }
     }
@@ -1423,16 +1560,22 @@ class FavoritesActivity : LocalizedActivity() {
     }
 
     private fun showAddCustomLabelDialog() {
+        val density = resources.displayMetrics.density
+        val pad = (density * 18).toInt()
         val editText = android.widget.EditText(this).apply {
             hint = "例如：FC2、LUXU、S1..."
             inputType = android.text.InputType.TYPE_CLASS_TEXT or
                         android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
             setSingleLine(true)
-            setPadding(64, 32, 64, 32)
+            RoseDialogHelper.styleEditText(this)
         }
-        AlertDialog.Builder(this)
+        val wrap = android.widget.FrameLayout(this).apply {
+            setPadding(pad, (density * 8).toInt(), pad, 0)
+            addView(editText)
+        }
+        val dialog = AlertDialog.Builder(this)
             .setTitle("新增自訂標籤")
-            .setView(editText)
+            .setView(wrap)
             .setPositiveButton("新增") { _, _ ->
                 val label = editText.text.toString().trim().uppercase()
                 if (label.isNotEmpty() && !customLabels.contains(label) && !isSystemGenre(label)) {
@@ -1443,7 +1586,9 @@ class FavoritesActivity : LocalizedActivity() {
                 }
             }
             .setNegativeButton("取消", null)
-            .show()
+            .create()
+        dialog.show()
+        RoseDialogHelper.styleAlertDialog(dialog)
     }
 
     private fun setFilter(type: String, value: String) {
@@ -1525,9 +1670,9 @@ class FavoritesActivity : LocalizedActivity() {
             val chip = com.google.android.material.chip.Chip(this).apply {
                 text = entry.label
                 isCloseIconVisible = true
-                chipBackgroundColor = android.content.res.ColorStateList.valueOf(Color.parseColor("#1565C0"))
+                chipBackgroundColor = android.content.res.ColorStateList.valueOf(Color.parseColor("#D85A87"))
                 setTextColor(Color.WHITE)
-                closeIconTint = android.content.res.ColorStateList.valueOf(Color.parseColor("#90CAF9"))
+                closeIconTint = android.content.res.ColorStateList.valueOf(Color.parseColor("#FCE4EC"))
                 textSize = 12f
                 setOnCloseIconClickListener { removeFilter(entry.type, entry.raw) }
                 isClickable = false
@@ -1640,8 +1785,10 @@ class FavoritesActivity : LocalizedActivity() {
         }
 
         adapter.updateList(result)
+        updateQuickFilterBar()
         updateActiveFilterBar()
         buildFilterDrawer(result)
+        btnApplyDrawer.text = LanguageManager.text(this, "查看結果 (${result.size} 筆)", "View (${result.size})")
         if (result.isEmpty()) {
             tvEmpty.text = if (query.isEmpty() && activeFilters.isEmpty()) "No favorites yet" else "找不到符合的收藏"
             tvEmpty.visibility = View.VISIBLE
@@ -1649,6 +1796,81 @@ class FavoritesActivity : LocalizedActivity() {
         } else {
             tvEmpty.visibility = View.GONE
             recyclerView.visibility = View.VISIBLE
+        }
+    }
+
+    private fun updateQuickFilterBar() {
+        llQuickFilters.removeAllViews()
+        val density = resources.displayMetrics.density
+        fun addQuickPill(label: String, active: Boolean, onClick: () -> Unit) {
+            val pill = TextView(this).apply {
+                text = label
+                textSize = 12f
+                setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
+                setTextColor(Color.parseColor(if (active) "#FFFFFF" else "#D7BFC9"))
+                gravity = android.view.Gravity.CENTER
+                setPadding((density * 12).toInt(), 0, (density * 12).toInt(), 0)
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor(if (active) "#D85A87" else "#2B2029"))
+                    if (!active) setStroke((density * 1).toInt(), Color.parseColor("#4A3644"))
+                    cornerRadius = density * 15f
+                }
+                setOnClickListener { onClick() }
+            }
+            llQuickFilters.addView(pill, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, (density * 30).toInt()
+            ).apply { marginEnd = (density * 6).toInt() })
+        }
+
+        val totalCount = allFavorites.size
+        addQuickPill(LanguageManager.text(this, "全部 ($totalCount)", "All ($totalCount)"), activeFilters.isEmpty()) {
+            clearFilter()
+        }
+
+        val liveCount = allFavorites.count { stripchatStatuses[it.url] == StripchatLiveStatus.LIVE }
+        val liveActive = activeFilters["stripchat_live"]?.contains("live") == true
+        if (liveCount > 0 || liveActive) {
+            addQuickPill(LanguageManager.text(this, "🔴 LIVE中 ($liveCount)", "🔴 LIVE ($liveCount)"), liveActive) {
+                setFilter("stripchat_live", "live")
+            }
+        }
+
+        val scCount = allFavorites.count { matchesSourceFilter(it, "stripchat") }
+        val scActive = activeFilters["source"]?.contains("stripchat") == true
+        if (scCount > 0 || scActive) {
+            addQuickPill("Stripchat ($scCount)", scActive) {
+                setFilter("source", "stripchat")
+            }
+        }
+
+        val localCount = allFavorites.count { localVideosFor(it).isNotEmpty() }
+        val localActive = activeFilters["local"]?.contains("available") == true
+        if (localCount > 0 || localActive) {
+            addQuickPill(LanguageManager.text(this, "本地影片 ($localCount)", "Local ($localCount)"), localActive) {
+                setFilter("local", "available")
+            }
+        }
+
+        val fc2Count = allFavorites.count(::isFc2Favorite)
+        val fc2Active = activeFilters["fc2"]?.contains("fc2") == true
+        if (fc2Count > 0 || fc2Active) {
+            addQuickPill("FC2 ($fc2Count)", fc2Active) {
+                setFilter("fc2", "fc2")
+            }
+        }
+
+        val cal = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val todayCount = allFavorites.count { it.addedAt >= cal.timeInMillis }
+        val todayActive = activeFilters["date"]?.contains("today") == true
+        if (todayCount > 0 || todayActive) {
+            addQuickPill(LanguageManager.text(this, "今日新增 ($todayCount)", "Today ($todayCount)"), todayActive) {
+                setFilter("date", "today")
+            }
         }
     }
 
@@ -1665,18 +1887,21 @@ class FavoritesActivity : LocalizedActivity() {
                 "Separate custom tags with commas, semicolons, or line breaks"
             )
             textSize = 12f
-            setTextColor(Color.parseColor("#666666"))
+            setTextColor(Color.parseColor("#D7BFC9"))
+            setPadding(0, 0, 0, (density * 6).toInt())
         }
         val tagInput = android.widget.EditText(this).apply {
             hint = LanguageManager.text(this@FavoritesActivity, "例如：收藏, 已看, 劇情好", "Example: Favorite, Watched, Great plot")
             setText(item.customTags.joinToString(", "))
             minLines = 2
             maxLines = 3
+            RoseDialogHelper.styleEditText(this)
         }
         val noteTitle = TextView(this).apply {
             text = LanguageManager.text(this@FavoritesActivity, "心得 / 備註", "Notes")
             textSize = 12f
-            setTextColor(Color.parseColor("#6D4C41"))
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTextColor(Color.parseColor("#F8BBD0"))
             setPadding(0, (density * 12).toInt(), 0, (density * 6).toInt())
         }
         val noteInput = android.widget.EditText(this).apply {
@@ -1685,13 +1910,14 @@ class FavoritesActivity : LocalizedActivity() {
             minLines = 4
             maxLines = 6
             gravity = android.view.Gravity.TOP or android.view.Gravity.START
+            RoseDialogHelper.styleEditText(this)
         }
         container.addView(helper)
         container.addView(tagInput)
         container.addView(noteTitle)
         container.addView(noteInput)
 
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle(LanguageManager.text(this, "編輯自訂類別與心得", "Edit custom tags and notes"))
             .setView(container)
             .setPositiveButton(LanguageManager.text(this, "儲存", "Save")) { _, _ ->
@@ -1707,7 +1933,9 @@ class FavoritesActivity : LocalizedActivity() {
                 loadFavorites()
             }
             .setNegativeButton(LanguageManager.text(this, "取消", "Cancel"), null)
-            .show()
+            .create()
+        dialog.show()
+        RoseDialogHelper.styleAlertDialog(dialog)
     }
 
     private fun parseCustomTags(input: String): List<String> {
@@ -1808,45 +2036,58 @@ class FavoritesActivity : LocalizedActivity() {
 
     private fun showCoverRepairDialog(item: FavoriteItem) {
         val candidates = favoriteCoverCandidates(item)
-        val choices = mutableListOf<Pair<String, () -> Unit>>()
-        choices += LanguageManager.text(this, "重新嘗試所有封面", "Retry all cover sources") to {
+        val choices = mutableListOf<RoseDialogHelper.RoseAction>()
+        choices += RoseDialogHelper.RoseAction(
+            label = LanguageManager.text(this, "🔄 重新嘗試所有封面", "🔄 Retry all cover sources"),
+            isPrimary = true
+        ) {
             favoriteCoverCache.clearForRetry(item.url, candidates)
             loadFavorites()
         }
         if (fc2CodeFor(item) != null || item.javCode != null || JavDbScraper.extractJavCode(item.title) != null) {
-            choices += LanguageManager.text(this, "依番號重新查詢封面", "Find a new cover by code") to {
+            choices += RoseDialogHelper.RoseAction(
+                label = LanguageManager.text(this, "🔍 依番號重新查詢封面", "🔍 Find a new cover by code")
+            ) {
                 repairFavoriteCoverFromMetadata(item)
             }
         }
         item.galleryImages.firstOrNull { it.startsWith("http://") || it.startsWith("https://") }?.let { gallery ->
-            choices += LanguageManager.text(this, "使用相簿第一張", "Use first gallery image") to {
+            choices += RoseDialogHelper.RoseAction(
+                label = LanguageManager.text(this, "🖼 使用相簿第一張", "🖼 Use first gallery image")
+            ) {
                 favoriteCoverCache.clearForRetry(item.url, candidates)
                 favoritesManager.updateFavoriteThumbnail(item.url, gallery)
                 loadFavorites()
             }
         }
         if (!item.thumbnailUrl.isNullOrBlank()) {
-            choices += LanguageManager.text(this, "清除失效封面網址", "Clear broken cover URL") to {
+            choices += RoseDialogHelper.RoseAction(
+                label = LanguageManager.text(this, "🗑 清除失效封面網址", "🗑 Clear broken cover URL"),
+                isDestructive = true
+            ) {
                 favoriteCoverCache.clearForRetry(item.url, candidates)
                 favoritesManager.updateFavoriteThumbnail(item.url, null)
                 loadFavorites()
             }
         }
-        AlertDialog.Builder(this)
-            .setTitle(LanguageManager.text(this, "修復封面", "Repair cover"))
-            .setItems(choices.map { it.first }.toTypedArray()) { _, index ->
-                choices[index].second.invoke()
-            }
-            .setNegativeButton(LanguageManager.text(this, "取消", "Cancel"), null)
-            .show()
+        RoseDialogHelper.showActionMenu(
+            context = this,
+            title = LanguageManager.text(this, "修復封面", "Repair cover"),
+            subtitle = item.title.ifBlank { item.javCode.orEmpty() },
+            actions = choices,
+            cancelText = LanguageManager.text(this, "取消", "Cancel")
+        )
     }
 
     inner class FavoritesAdapter(
         private var items: MutableList<FavoriteItem>,
         private val onItemClick: (FavoriteItem) -> Unit
-    ) : RecyclerView.Adapter<FavoritesAdapter.ViewHolder>() {
+    ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
-        inner class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
+        private val viewList = 0
+        private val viewGrid = 1
+
+        inner class ListViewHolder(view: View) : RecyclerView.ViewHolder(view) {
             val tvTitle: TextView = view.findViewById(R.id.tv_title)
             val tvUrl: TextView = view.findViewById(R.id.tv_url)
             val ivThumbnailBackground: android.widget.ImageView =
@@ -1888,18 +2129,116 @@ class FavoritesActivity : LocalizedActivity() {
             var boundUrl: String = ""
         }
 
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
-            val view = LayoutInflater.from(parent.context)
-                .inflate(R.layout.item_favorite, parent, false)
-            LanguageManager.translateViewTree(parent.context, view)
-            return ViewHolder(view)
+        inner class GridViewHolder(view: View) : RecyclerView.ViewHolder(view) {
+            val ivThumbBg: android.widget.ImageView = view.findViewById(R.id.iv_grid_thumb_bg)
+            val ivThumb: android.widget.ImageView = view.findViewById(R.id.iv_grid_thumb)
+            val tvLiveStatus: TextView = view.findViewById(R.id.tv_grid_live_status)
+            val cbSelect: android.widget.CheckBox = view.findViewById(R.id.cb_grid_select)
+            val btnRepairCover: android.widget.Button = view.findViewById(R.id.btn_grid_repair_cover)
+            val btnLocalPlay: android.widget.Button = view.findViewById(R.id.btn_grid_local_play)
+            val tvTitle: TextView = view.findViewById(R.id.tv_grid_title)
+            val tvSub: TextView = view.findViewById(R.id.tv_grid_sub)
+            var boundUrl: String = ""
         }
 
-        override fun onBindViewHolder(holder: ViewHolder, position: Int) {
+        override fun getItemViewType(position: Int): Int =
+            if (isGridMode) viewGrid else viewList
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+            val layoutId = if (viewType == viewGrid) R.layout.item_favorite_grid else R.layout.item_favorite
+            val view = LayoutInflater.from(parent.context).inflate(layoutId, parent, false)
+            LanguageManager.translateViewTree(parent.context, view)
+            return if (viewType == viewGrid) GridViewHolder(view) else ListViewHolder(view)
+        }
+
+        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
             val item = items[position]
+            when (holder) {
+                is GridViewHolder -> bindGridHolder(holder, item)
+                is ListViewHolder -> bindListHolder(holder, item)
+            }
+        }
+
+        /** 精簡標題：移除 Stripchat 冗長尾綴，保留乾淨主播名稱 */
+        private fun cleanDisplayTitle(item: FavoriteItem): String {
+            val raw = item.title.trim()
+            if (!isStripchatUrl(item.url)) return raw
+            var cleaned = raw
+                .replace(Regex("\\s*[|—\\-]\\s*Stripchat.*$", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("\\s+on\\s+Stripchat.*$", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("\\s*主播[：:].*$"), "")
+                .replace(Regex("\\s*[—\\-]\\s*(Live Sex|免費).*$", RegexOption.IGNORE_CASE), "")
+                .trim()
+            if (cleaned.isEmpty()) {
+                cleaned = item.url.trimEnd('/').substringAfterLast('/').substringBefore('?')
+                    .ifBlank { raw }
+            }
+            return cleaned
+        }
+
+        private fun bindGridHolder(holder: GridViewHolder, item: FavoriteItem) {
+            holder.boundUrl = item.url
+            val isStripchatItem = isStripchatUrl(item.url)
+            holder.tvTitle.text = cleanDisplayTitle(item)
+
+            val cleanDomain = extractDomain(item.url).removePrefix("www.")
+            holder.tvSub.text = if (isStripchatItem) {
+                val info = stripchatInfos[item.url]
+                if (info != null) {
+                    val parts = mutableListOf<String>()
+                    formatStripchatLanguages(info.languages).takeIf { it.isNotEmpty() }?.let(parts::add)
+                    val msg = if (info.status == StripchatLiveStatus.LIVE) info.topic else info.offlineStatus
+                    msg.trim().replace(Regex("\\s+"), " ").takeIf { it.isNotEmpty() }?.let(parts::add)
+                    if (parts.isEmpty()) parts.add(formatStripchatCheckedAt(info.checkedAt))
+                    parts.joinToString(" · ")
+                } else {
+                    "🌐 $cleanDomain"
+                }
+            } else {
+                when {
+                    item.actors.isNotEmpty() -> item.actors.joinToString("、")
+                    !item.releaseDate.isNullOrBlank() -> "${item.releaseDate} · $cleanDomain"
+                    else -> "🌐 $cleanDomain"
+                }
+            }
+
+            bindStripchatStatusBadge(holder.tvLiveStatus, item)
+
+            val localFiles = localVideosFor(item)
+            if (localFiles.isNotEmpty()) {
+                holder.btnLocalPlay.visibility = View.VISIBLE
+                holder.btnLocalPlay.text = if (localFiles.size > 1) {
+                    "▶ ${localFiles.size}"
+                } else {
+                    LanguageManager.text(this@FavoritesActivity, "▶ 本地", "▶ Local")
+                }
+                holder.btnLocalPlay.setOnClickListener { openLocalVideo(localFiles) }
+            } else {
+                holder.btnLocalPlay.visibility = View.GONE
+                holder.btnLocalPlay.setOnClickListener(null)
+            }
+
+            bindCoverMedia(
+                context = holder.itemView.context,
+                ivThumb = holder.ivThumb,
+                ivThumbBg = holder.ivThumbBg,
+                btnRepairCover = holder.btnRepairCover,
+                item = item,
+                isStripchatItem = isStripchatItem,
+                isStillBound = { holder.boundUrl == item.url }
+            )
+
+            holder.ivThumb.setOnClickListener {
+                holder.itemView.performClick()
+            }
+
+            bindCardSelection(holder.itemView, holder.cbSelect, item)
+        }
+
+        private fun bindListHolder(holder: ListViewHolder, item: FavoriteItem) {
             holder.boundUrl = item.url
             val fc2Code = fc2CodeFor(item)
-            holder.tvTitle.text = item.title
+            holder.tvTitle.text = cleanDisplayTitle(item)
             bindStripchatLiveStatus(holder, item)
             holder.btnEditFavorite.visibility = if (isTagEditMode) View.VISIBLE else View.GONE
             holder.btnEditFavorite.setOnClickListener { showEditFavoriteDialog(item) }
@@ -1922,7 +2261,7 @@ class FavoritesActivity : LocalizedActivity() {
                     val recordingLink = TextView(holder.itemView.context).apply {
                         text = "▶ ${stripchatRecordingLabel(file)}"
                         textSize = 10f
-                        setTextColor(Color.parseColor("#5E35B1"))
+                        setTextColor(Color.parseColor("#F8BBD0"))
                         setTypeface(typeface, Typeface.BOLD)
                         setPadding(0, 5, 0, 5)
                         isClickable = true
@@ -1957,22 +2296,24 @@ class FavoritesActivity : LocalizedActivity() {
                 false
             }
 
-            val domain = extractDomain(item.url)
-            holder.tvUrl.text = LanguageManager.text(this@FavoritesActivity, "來自: $domain", "From: $domain")
+            val domain = extractDomain(item.url).removePrefix("www.")
+            holder.tvUrl.text = "🌐 $domain"
 
             val customTags = visibleCustomTags(item)
             if (customTags.isNotEmpty()) {
                 holder.tvCustomTags.text = customTags.joinToString("  ") { "#$it" }
                 holder.tvCustomTags.visibility = View.VISIBLE
                 holder.tvCustomTags.setOnClickListener {
-                    val tags = customTags.toTypedArray()
-                    androidx.appcompat.app.AlertDialog.Builder(holder.itemView.context)
-                        .setTitle("篩選自訂類別")
-                        .setItems(tags) { _, which ->
-                            setFilter("custom", tags[which])
-                            drawerLayout.closeDrawers()
+                    RoseDialogHelper.showActionMenu(
+                        context = holder.itemView.context,
+                        title = "篩選自訂類別",
+                        actions = customTags.map { tag ->
+                            RoseDialogHelper.RoseAction(label = "#$tag") {
+                                setFilter("custom", tag)
+                                drawerLayout.closeDrawers()
+                            }
                         }
-                        .show()
+                    )
                 }
             } else {
                 holder.tvCustomTags.visibility = View.GONE
@@ -1986,93 +2327,15 @@ class FavoritesActivity : LocalizedActivity() {
                 holder.tvNote.visibility = View.GONE
             }
 
-            val stripchatInfo = stripchatInfos[item.url]
-            val doppioMinuteTimestamp = (stripchatThumbnailRefreshToken / 1000L / 60L) * 60L
-            val doppioThumbnail = stripchatInfo?.takeIf {
-                it.status == StripchatLiveStatus.LIVE && it.modelId > 0L
-            }?.let { info ->
-                "https://img.doppiocdn.org/thumbs/$doppioMinuteTimestamp/${info.modelId}"
-            }
-            val dynamicStripchatThumbnail = stripchatInfo?.let { info ->
-                when (info.status) {
-                    StripchatLiveStatus.LIVE -> doppioThumbnail
-                        ?: info.previewUrlThumbBig.ifBlank { info.previewUrl }
-                    StripchatLiveStatus.OFFLINE -> info.avatarUrlThumb
-                    else -> ""
-                }
-            }?.takeIf { it.isNotBlank() }
-            val thumbnailToLoad = dynamicStripchatThumbnail ?: item.thumbnailUrl
-
-            holder.ivThumbnail.scaleType = if (isStripchatItem) {
-                android.widget.ImageView.ScaleType.FIT_CENTER
-            } else {
-                android.widget.ImageView.ScaleType.CENTER_CROP
-            }
-            holder.ivThumbnailBackground.visibility =
-                if (isStripchatItem && !thumbnailToLoad.isNullOrEmpty()) View.VISIBLE else View.GONE
-            com.bumptech.glide.Glide.with(holder.itemView.context)
-                .clear(holder.ivThumbnailBackground)
-            holder.btnRepairCover.visibility = View.GONE
-            holder.btnRepairCover.setOnClickListener {
-                showCoverRepairDialog(item)
-            }
-            holder.ivThumbnail.setOnLongClickListener(
-                if (isStripchatItem) null else View.OnLongClickListener {
-                    showCoverRepairDialog(item)
-                    true
-                }
+            bindCoverMedia(
+                context = holder.itemView.context,
+                ivThumb = holder.ivThumbnail,
+                ivThumbBg = holder.ivThumbnailBackground,
+                btnRepairCover = holder.btnRepairCover,
+                item = item,
+                isStripchatItem = isStripchatItem,
+                isStillBound = { holder.boundUrl == item.url }
             )
-
-            if (isStripchatItem && !thumbnailToLoad.isNullOrEmpty()) {
-                val glide = com.bumptech.glide.Glide.with(holder.itemView.context)
-                val request = glide.load(thumbnailToLoad)
-                    .placeholder(android.R.color.darker_gray)
-                if (dynamicStripchatThumbnail != null && stripchatInfo != null) {
-                    val version = if (stripchatInfo.status == StripchatLiveStatus.LIVE) {
-                        "${stripchatInfo.snapshotTimestamp}:$stripchatThumbnailRefreshToken"
-                    } else {
-                        stripchatInfo.avatarUrlThumb
-                    }
-                    request.signature(com.bumptech.glide.signature.ObjectKey(version))
-                    if (doppioThumbnail != null) {
-                        val staticPreview = stripchatInfo.previewUrlThumbBig.ifBlank { stripchatInfo.previewUrl }
-                        if (staticPreview.isNotBlank()) {
-                            val staticFallback = glide.load(staticPreview)
-                                .signature(com.bumptech.glide.signature.ObjectKey(stripchatInfo.snapshotTimestamp))
-                            if (!item.thumbnailUrl.isNullOrEmpty()) {
-                                staticFallback.error(glide.load(item.thumbnailUrl))
-                            } else {
-                                staticFallback.error(android.R.drawable.ic_menu_gallery)
-                            }
-                            request.error(staticFallback)
-                        } else if (!item.thumbnailUrl.isNullOrEmpty()) {
-                            request.error(glide.load(item.thumbnailUrl))
-                        } else {
-                            request.error(android.R.drawable.ic_menu_gallery)
-                        }
-                    } else if (!item.thumbnailUrl.isNullOrEmpty()) {
-                        request.error(glide.load(item.thumbnailUrl))
-                    } else {
-                        request.error(android.R.drawable.ic_menu_gallery)
-                    }
-                } else {
-                    request.error(android.R.drawable.ic_menu_gallery)
-                }
-                request.clone()
-                    .centerCrop()
-                    .into(holder.ivThumbnailBackground)
-                request.into(holder.ivThumbnail)
-            } else if (isStripchatItem) {
-                val iconRes = when {
-                    item.url.contains("missav") -> android.R.drawable.ic_menu_camera
-                    item.url.contains("jable") -> android.R.drawable.ic_menu_gallery
-                    RouVideoDomains.isUrl(item.url) -> android.R.drawable.ic_menu_view
-                    else -> android.R.drawable.ic_menu_gallery
-                }
-                holder.ivThumbnail.setImageResource(iconRes)
-            } else {
-                bindRecoverableCover(holder, item)
-            }
 
             // 解析番號（優先 javCode，其次從 JavTrailers/JavDB URL 解析，最後從標題解析）
             val resolvedJavCode: String? = if (isStripchatUrl(item.url)) null else fc2Code
@@ -2167,14 +2430,16 @@ class FavoritesActivity : LocalizedActivity() {
                     )
                     holder.tvActors.visibility = View.VISIBLE
                     holder.tvActors.setOnClickListener {
-                        val names = item.actors.toTypedArray()
-                        androidx.appcompat.app.AlertDialog.Builder(holder.itemView.context)
-                            .setTitle("篩選演員")
-                            .setItems(names) { _, which ->
-                                setFilter("actor", names[which])
-                                drawerLayout.closeDrawers()
+                        RoseDialogHelper.showActionMenu(
+                            context = holder.itemView.context,
+                            title = "篩選演員",
+                            actions = item.actors.map { name ->
+                                RoseDialogHelper.RoseAction(label = "👤 $name") {
+                                    setFilter("actor", name)
+                                    drawerLayout.closeDrawers()
+                                }
                             }
-                            .show()
+                        )
                     }
                 } else {
                     holder.tvActors.visibility = View.GONE
@@ -2203,13 +2468,14 @@ class FavoritesActivity : LocalizedActivity() {
                         hint = "https://javdb.com/v/xxxxx"
                         setSingleLine(true)
                         setSelection(text.length)
+                        RoseDialogHelper.styleEditText(this)
                     }
                     val pad = (resources.displayMetrics.density * 16).toInt()
                     val wrap = android.widget.FrameLayout(ctx).apply {
                         setPadding(pad, pad / 2, pad, 0)
                         addView(et)
                     }
-                    androidx.appcompat.app.AlertDialog.Builder(ctx)
+                    val dialog = androidx.appcompat.app.AlertDialog.Builder(ctx)
                         .setTitle("校正 JavDB 來源")
                         .setMessage("貼上正確的 JavDB 影片頁面 URL，重新補全資料：")
                         .setView(wrap)
@@ -2244,7 +2510,9 @@ class FavoritesActivity : LocalizedActivity() {
                             finish()
                         }
                         .setNegativeButton("取消", null)
-                        .show()
+                        .create()
+                    dialog.show()
+                    RoseDialogHelper.styleAlertDialog(dialog)
                     true
                 }
                 if (fc2Code != null) holder.tvMeta.setOnLongClickListener(null)
@@ -2256,14 +2524,17 @@ class FavoritesActivity : LocalizedActivity() {
                     }
                     holder.tvGenres.visibility = View.VISIBLE
                     holder.tvGenres.setOnClickListener {
-                        val genres = genresForDisplay.toTypedArray()
-                        androidx.appcompat.app.AlertDialog.Builder(holder.itemView.context)
-                            .setTitle("篩選類別")
-                            .setItems(genres) { _, which ->
-                                setFilter("genre", genres[which])
-                                drawerLayout.closeDrawers()
+                        RoseDialogHelper.showActionMenu(
+                            context = holder.itemView.context,
+                            title = "篩選類別",
+                            actions = genresForDisplay.map { rawGenre ->
+                                val localized = LanguageManager.genre(this@FavoritesActivity, rawGenre)
+                                RoseDialogHelper.RoseAction(label = "🏷 $localized") {
+                                    setFilter("genre", rawGenre)
+                                    drawerLayout.closeDrawers()
+                                }
                             }
-                            .show()
+                        )
                     }
                 } else {
                     holder.tvGenres.visibility = View.GONE
@@ -2280,14 +2551,17 @@ class FavoritesActivity : LocalizedActivity() {
                     }
                     holder.tvGenres.visibility = View.VISIBLE
                     holder.tvGenres.setOnClickListener {
-                        val genres = genresForDisplay.toTypedArray()
-                        androidx.appcompat.app.AlertDialog.Builder(holder.itemView.context)
-                            .setTitle("篩選類別")
-                            .setItems(genres) { _, which ->
-                                setFilter("genre", genres[which])
-                                drawerLayout.closeDrawers()
+                        RoseDialogHelper.showActionMenu(
+                            context = holder.itemView.context,
+                            title = "篩選類別",
+                            actions = genresForDisplay.map { rawGenre ->
+                                val localized = LanguageManager.genre(this@FavoritesActivity, rawGenre)
+                                RoseDialogHelper.RoseAction(label = "🏷 $localized") {
+                                    setFilter("genre", rawGenre)
+                                    drawerLayout.closeDrawers()
+                                }
                             }
-                            .show()
+                        )
                     }
                 } else {
                     holder.tvGenres.visibility = View.GONE
@@ -2422,39 +2696,148 @@ class FavoritesActivity : LocalizedActivity() {
                     if (allPlatformUrls.isNotEmpty() || showRetry) View.VISIBLE else View.GONE
             }
 
+            bindCardSelection(holder.itemView, holder.cbSelect, item)
+        }
+
+        private fun bindCardSelection(
+            itemView: View,
+            cbSelect: android.widget.CheckBox,
+            item: FavoriteItem
+        ) {
             // 選擇模式：顯示 checkbox、點擊切換勾選；一般模式：正常開啟
-            val cardView = holder.itemView as? androidx.cardview.widget.CardView
-            holder.cbSelect.visibility = if (isSelectionMode) View.VISIBLE else View.GONE
-            holder.cbSelect.isChecked = selectedUrls.contains(item.url)
+            val cardView = itemView as? androidx.cardview.widget.CardView
+            cbSelect.isClickable = false
+            cbSelect.isFocusable = false
+            cbSelect.visibility = if (isSelectionMode) View.VISIBLE else View.GONE
+            cbSelect.isChecked = selectedUrls.contains(item.url)
             cardView?.setCardBackgroundColor(
                 if (isSelectionMode && selectedUrls.contains(item.url))
-                    android.graphics.Color.parseColor("#E3F2FD")
+                    android.graphics.Color.parseColor("#472638")
                 else
-                    android.graphics.Color.WHITE
+                    android.graphics.Color.parseColor("#251C23")
             )
-            holder.itemView.setOnClickListener {
+            itemView.setOnClickListener {
                 if (isSelectionMode) {
                     if (selectedUrls.contains(item.url)) {
                         selectedUrls.remove(item.url)
-                        holder.cbSelect.isChecked = false
-                        cardView?.setCardBackgroundColor(android.graphics.Color.WHITE)
+                        cbSelect.isChecked = false
+                        cardView?.setCardBackgroundColor(android.graphics.Color.parseColor("#251C23"))
                     } else {
                         selectedUrls.add(item.url)
-                        holder.cbSelect.isChecked = true
-                        cardView?.setCardBackgroundColor(android.graphics.Color.parseColor("#E3F2FD"))
+                        cbSelect.isChecked = true
+                        cardView?.setCardBackgroundColor(android.graphics.Color.parseColor("#472638"))
                     }
                     updateSelectionBar()
                 } else {
                     onItemClick(item)
                 }
             }
-
-            // (舊的單圖 PhotoView 已移除，改用 showGalleryDialog 統一處理)
         }
 
-        private fun bindRecoverableCover(holder: ViewHolder, item: FavoriteItem) {
-            val glide = com.bumptech.glide.Glide.with(holder.itemView.context)
-            glide.clear(holder.ivThumbnail)
+        private fun bindCoverMedia(
+            context: android.content.Context,
+            ivThumb: android.widget.ImageView,
+            ivThumbBg: android.widget.ImageView,
+            btnRepairCover: android.widget.Button,
+            item: FavoriteItem,
+            isStripchatItem: Boolean,
+            isStillBound: () -> Boolean
+        ) {
+            val stripchatInfo = stripchatInfos[item.url]
+            val doppioMinuteTimestamp = (stripchatThumbnailRefreshToken / 1000L / 60L) * 60L
+            val doppioThumbnail = stripchatInfo?.takeIf {
+                it.status == StripchatLiveStatus.LIVE && it.modelId > 0L
+            }?.let { info ->
+                "https://img.doppiocdn.org/thumbs/$doppioMinuteTimestamp/${info.modelId}"
+            }
+            val dynamicStripchatThumbnail = stripchatInfo?.let { info ->
+                when (info.status) {
+                    StripchatLiveStatus.LIVE -> doppioThumbnail
+                        ?: info.previewUrlThumbBig.ifBlank { info.previewUrl }
+                    StripchatLiveStatus.OFFLINE -> info.avatarUrlThumb
+                    else -> ""
+                }
+            }?.takeIf { it.isNotBlank() }
+            val thumbnailToLoad = dynamicStripchatThumbnail ?: item.thumbnailUrl
+
+            ivThumb.scaleType = if (isStripchatItem) {
+                android.widget.ImageView.ScaleType.FIT_CENTER
+            } else {
+                android.widget.ImageView.ScaleType.CENTER_CROP
+            }
+            ivThumbBg.visibility =
+                if (isStripchatItem && !thumbnailToLoad.isNullOrEmpty()) View.VISIBLE else View.GONE
+            com.bumptech.glide.Glide.with(context).clear(ivThumbBg)
+            btnRepairCover.visibility = View.GONE
+            btnRepairCover.setOnClickListener { showCoverRepairDialog(item) }
+            ivThumb.setOnLongClickListener(
+                if (isStripchatItem) null else View.OnLongClickListener {
+                    showCoverRepairDialog(item)
+                    true
+                }
+            )
+
+            if (isStripchatItem && !thumbnailToLoad.isNullOrEmpty()) {
+                val glide = com.bumptech.glide.Glide.with(context)
+                val request = glide.load(thumbnailToLoad)
+                    .placeholder(android.R.color.darker_gray)
+                if (dynamicStripchatThumbnail != null && stripchatInfo != null) {
+                    val version = if (stripchatInfo.status == StripchatLiveStatus.LIVE) {
+                        "${stripchatInfo.snapshotTimestamp}:$stripchatThumbnailRefreshToken"
+                    } else {
+                        stripchatInfo.avatarUrlThumb
+                    }
+                    request.signature(com.bumptech.glide.signature.ObjectKey(version))
+                    if (doppioThumbnail != null) {
+                        val staticPreview = stripchatInfo.previewUrlThumbBig.ifBlank { stripchatInfo.previewUrl }
+                        if (staticPreview.isNotBlank()) {
+                            val staticFallback = glide.load(staticPreview)
+                                .signature(com.bumptech.glide.signature.ObjectKey(stripchatInfo.snapshotTimestamp))
+                            if (!item.thumbnailUrl.isNullOrEmpty()) {
+                                staticFallback.error(glide.load(item.thumbnailUrl))
+                            } else {
+                                staticFallback.error(android.R.drawable.ic_menu_gallery)
+                            }
+                            request.error(staticFallback)
+                        } else if (!item.thumbnailUrl.isNullOrEmpty()) {
+                            request.error(glide.load(item.thumbnailUrl))
+                        } else {
+                            request.error(android.R.drawable.ic_menu_gallery)
+                        }
+                    } else if (!item.thumbnailUrl.isNullOrEmpty()) {
+                        request.error(glide.load(item.thumbnailUrl))
+                    } else {
+                        request.error(android.R.drawable.ic_menu_gallery)
+                    }
+                } else {
+                    request.error(android.R.drawable.ic_menu_gallery)
+                }
+                request.clone()
+                    .centerCrop()
+                    .into(ivThumbBg)
+                request.into(ivThumb)
+            } else if (isStripchatItem) {
+                val iconRes = when {
+                    item.url.contains("missav") -> android.R.drawable.ic_menu_camera
+                    item.url.contains("jable") -> android.R.drawable.ic_menu_gallery
+                    RouVideoDomains.isUrl(item.url) -> android.R.drawable.ic_menu_view
+                    else -> android.R.drawable.ic_menu_gallery
+                }
+                ivThumb.setImageResource(iconRes)
+            } else {
+                bindRecoverableCover(context, ivThumb, btnRepairCover, item, isStillBound)
+            }
+        }
+
+        private fun bindRecoverableCover(
+            context: android.content.Context,
+            ivThumb: android.widget.ImageView,
+            btnRepairCover: android.widget.Button,
+            item: FavoriteItem,
+            isStillBound: () -> Boolean
+        ) {
+            val glide = com.bumptech.glide.Glide.with(context)
+            glide.clear(ivThumb)
             val candidates = favoriteCoverCandidates(item)
             val availableCandidates = candidates.filter(favoriteCoverCache::shouldTry)
             val localFile = favoriteCoverCache.cachedFile(item.url)
@@ -2474,8 +2857,8 @@ class FavoritesActivity : LocalizedActivity() {
                             val permanent = error?.rootCauses?.filterIsInstance<HttpException>()
                                 ?.any { it.statusCode == 404 || it.statusCode == 410 } == true
                             favoriteCoverCache.markFailed(candidate, permanent)
-                            if (isLast && holder.boundUrl == item.url) {
-                                holder.btnRepairCover.visibility = View.VISIBLE
+                            if (isLast && isStillBound()) {
+                                btnRepairCover.visibility = View.VISIBLE
                             }
                             return false
                         }
@@ -2489,7 +2872,7 @@ class FavoritesActivity : LocalizedActivity() {
                         ): Boolean {
                             favoriteCoverCache.markSucceeded(candidate)
                             favoriteCoverCache.saveAsync(item.url, resource)
-                            if (holder.boundUrl == item.url) holder.btnRepairCover.visibility = View.GONE
+                            if (isStillBound()) btnRepairCover.visibility = View.GONE
                             return false
                         }
                     })
@@ -2528,14 +2911,14 @@ class FavoritesActivity : LocalizedActivity() {
             } else if (availableCandidates.isNotEmpty()) {
                 remoteRequest(0)
             } else {
-                if (candidates.isNotEmpty()) holder.btnRepairCover.visibility = View.VISIBLE
+                if (candidates.isNotEmpty()) btnRepairCover.visibility = View.VISIBLE
                 glide.asBitmap().load(android.R.drawable.ic_menu_gallery)
             }
 
             request
                 .placeholder(android.R.color.darker_gray)
                 .centerCrop()
-                .into(holder.ivThumbnail)
+                .into(ivThumb)
         }
 
         /** 刪除指定位置，回傳被刪除的項目（供復原使用） */
@@ -2587,15 +2970,14 @@ class FavoritesActivity : LocalizedActivity() {
             return refreshed
         }
 
-        private fun bindStripchatLiveStatus(holder: ViewHolder, item: FavoriteItem) {
+        private fun bindStripchatStatusBadge(tvLiveStatus: TextView, item: FavoriteItem) {
             if (!isStripchatUrl(item.url)) {
-                holder.tvLiveStatus.visibility = View.GONE
-                holder.tvLiveStatus.setOnClickListener(null)
-                holder.tvStripchatDetails.visibility = View.GONE
+                tvLiveStatus.visibility = View.GONE
+                tvLiveStatus.setOnClickListener(null)
                 return
             }
             val status = stripchatStatuses[item.url] ?: StripchatLiveStatus.CHECKING
-            holder.tvLiveStatus.text = when (status) {
+            tvLiveStatus.text = when (status) {
                 StripchatLiveStatus.CHECKING -> LanguageManager.text(this@FavoritesActivity, "查詢中…", "CHECKING…")
                 StripchatLiveStatus.LIVE -> LanguageManager.text(this@FavoritesActivity, "● LIVE中", "● LIVE")
                 StripchatLiveStatus.OFFLINE -> LanguageManager.text(this@FavoritesActivity, "下播中", "OFFLINE")
@@ -2607,17 +2989,25 @@ class FavoritesActivity : LocalizedActivity() {
                 StripchatLiveStatus.CHECKING -> "#F57C00"
                 StripchatLiveStatus.UNKNOWN -> "#9E9E9E"
             }
-            holder.tvLiveStatus.background = GradientDrawable().apply {
+            tvLiveStatus.background = GradientDrawable().apply {
                 cornerRadius = 999f
                 setColor(Color.parseColor(color))
             }
-            holder.tvLiveStatus.contentDescription = LanguageManager.text(
+            tvLiveStatus.contentDescription = LanguageManager.text(
                 this@FavoritesActivity,
                 "Stripchat 狀態；點擊立即更新",
                 "Stripchat status; tap to refresh"
             )
-            holder.tvLiveStatus.setOnClickListener { forceRefreshStripchatStatus(item.url) }
-            holder.tvLiveStatus.visibility = View.VISIBLE
+            tvLiveStatus.setOnClickListener { forceRefreshStripchatStatus(item.url) }
+            tvLiveStatus.visibility = View.VISIBLE
+        }
+
+        private fun bindStripchatLiveStatus(holder: ListViewHolder, item: FavoriteItem) {
+            bindStripchatStatusBadge(holder.tvLiveStatus, item)
+            if (!isStripchatUrl(item.url)) {
+                holder.tvStripchatDetails.visibility = View.GONE
+                return
+            }
 
             val info = stripchatInfos[item.url]
             if (info == null) {
@@ -3114,13 +3504,21 @@ class FavoritesActivity : LocalizedActivity() {
                     hint = "例：CEAD-718"
                     inputType = android.text.InputType.TYPE_CLASS_TEXT or
                         android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+                    RoseDialogHelper.styleEditText(this)
                 }
-                androidx.appcompat.app.AlertDialog.Builder(context)
-                    .setTitle("輸入番號").setView(et)
+                val pad = (16 * context.resources.displayMetrics.density).toInt()
+                val wrap = android.widget.FrameLayout(context).apply {
+                    setPadding(pad, pad / 2, pad, 0)
+                    addView(et)
+                }
+                val dialog = androidx.appcompat.app.AlertDialog.Builder(context)
+                    .setTitle("輸入番號").setView(wrap)
                     .setPositiveButton("抓取") { _, _ ->
                         val code = et.text.toString().trim().uppercase()
                         if (code.isNotEmpty()) scrapeAndRefresh(code)
-                    }.setNegativeButton("取消", null).show()
+                    }.setNegativeButton("取消", null).create()
+                dialog.show()
+                RoseDialogHelper.styleAlertDialog(dialog)
             }
         }
         btnBar.addView(btnRescrape, android.widget.LinearLayout.LayoutParams(

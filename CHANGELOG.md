@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.2.4 - 2026-12-15
+
+### Stripchat live board and monitoring
+
+- Add a live board with filters, a My Favorites tab, and multi-select to start monitoring bookmarked or listed rooms.
+- Refresh favorite-room viewer counts using targeted live-board lookups. Show a dash when the count is unavailable.
+- Expand the configurable multi-view limit from four tiles to 4, 6, or 9. Add highest-quality, 720p, and adaptive modes.
+- Save and load room presets, and add a room picker to fill or replace a tile.
+- In stage layout, rotation automatically places the main tile on the left in landscape and at the top in portrait. Secondary tiles form one vertical column in landscape. In portrait, up to three sit in one row, and four form a 2 × 2 grid.
+- Size the main tile automatically from its video aspect ratio, within 42–78% of the layout width in landscape or 32–66% of its height in portrait. Double-tap the divider to restore automatic sizing for the current orientation.
+- Pinch to zoom a single tile. Long-press and drag to pan a cropped image, and tap the zoom indicator to restore automatic fit.
+- Refine recording stop confirmation, recording recovery, and live thumbnail selection.
+
+### Internal player
+
+- Remember playback position and resume eligible videos.
+- Customize short and long seek intervals, playback speed options, and press-and-hold fast-forward speed.
+- Adjust brightness and volume with gestures. Add settings to mute the internal player and prefer it for playback.
+
+### Interface
+
+- Refresh the app with a rose color palette, consistent navigation icons, and updated dialogs, menus, and search fields.
+- Add a two-column bookmark gallery with a list toggle. Update Home, playback history, downloads, rankings, and settings.
+
 ## 1.2.3 - 2026-12-12
 
 ### Stripchat monitoring and recording

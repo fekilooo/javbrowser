@@ -5,8 +5,8 @@
     android:layout_height="wrap_content"
     android:text="開源@fekilooo/javbrowser"
     android:textSize="11sp"
-    android:textColor="#666666"
+    android:textColor="#8E7480"
     android:gravity="center"
     android:paddingTop="6dp"
     android:paddingBottom="6dp"
-    android:background="#111111" />
+    android:background="#171116" />

@@ -109,28 +109,36 @@ class SalesRankingActivity : LocalizedActivity() {
         }
     }
 
+    private fun createFilterPill(label: String, active: Boolean, onClick: () -> Unit): TextView {
+        return TextView(this).apply {
+            text = label
+            textSize = 12.5f
+            setTypeface(null, if (active) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+            setTextColor(Color.parseColor(if (active) "#FFFFFF" else "#D7BFC9"))
+            gravity = android.view.Gravity.CENTER
+            setPadding(dp(14), 0, dp(14), 0)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.parseColor(if (active) "#D85A87" else "#2B2029"))
+                if (!active) setStroke(dp(1), Color.parseColor("#4A3644"))
+                cornerRadius = dp(16).toFloat()
+            }
+            setOnClickListener { onClick() }
+        }
+    }
+
     private fun buildFilters() {
         filters.removeAllViews()
         listOf("全部" to null, "線上" to SalesCategory.ONLINE, "實體 DVD" to SalesCategory.PHYSICAL).forEach { (label, category) ->
-            val button = Button(this).apply {
-                text = label
-                textSize = 13f
-                setTextColor(Color.WHITE)
-                isAllCaps = false
-                setOnClickListener {
-                    selected = category
-                    selectedSource = null
-                    buildFilters()
-                    buildSourceFilters()
-                    showSections()
-                }
-                backgroundTintList = android.content.res.ColorStateList.valueOf(
-                    if (selected == category) Color.rgb(0, 137, 123) else Color.rgb(55, 55, 55)
-                )
+            val pill = createFilterPill(label, selected == category) {
+                selected = category
+                selectedSource = null
+                buildFilters()
+                buildSourceFilters()
+                showSections()
             }
-            filters.addView(button, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginEnd = dp(6) })
+            filters.addView(pill, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(32)
+            ).apply { marginEnd = dp(8) })
         }
     }
 
@@ -144,19 +152,14 @@ class SalesRankingActivity : LocalizedActivity() {
         sourceScroll.visibility = View.VISIBLE
         val choices = sections.filter { it.category == category }
         listOf("此類全部" to null).plus(choices.map { shortSourceName(it) to it.id }).forEach { (label, id) ->
-            val button = Button(this).apply {
-                text = label
-                textSize = 12f
-                setTextColor(Color.WHITE)
-                isAllCaps = false
-                backgroundTintList = android.content.res.ColorStateList.valueOf(
-                    if (selectedSource == id) Color.rgb(123, 31, 162) else Color.rgb(65, 65, 65)
-                )
-                setOnClickListener { selectedSource = id; buildSourceFilters(); showSections() }
+            val pill = createFilterPill(label, selectedSource == id) {
+                selectedSource = id
+                buildSourceFilters()
+                showSections()
             }
-            sourceFilters.addView(button, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginEnd = dp(5) })
+            sourceFilters.addView(pill, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)
+            ).apply { marginEnd = dp(6) })
         }
     }
 

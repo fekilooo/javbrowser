@@ -1,26 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="#111111">
+    android:background="#1A1419">
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="54dp"
         android:orientation="horizontal"
         android:gravity="center_vertical"
-        android:background="#1B1B1B"
-        android:padding="10dp">
+        android:background="#221920"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp">
 
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_back_today_content"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="返回"
-            android:textColor="#FFFFFF"
-            android:backgroundTint="#333333"
-            android:textSize="13sp" />
+            style="@style/Widget.JAV.ToolbarButton"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:contentDescription="返回"
+            android:text=""
+            app:cornerRadius="12dp"
+            app:icon="@drawable/ic_nav_back"
+            app:iconGravity="textStart"
+            app:iconPadding="0dp"
+            app:iconSize="20dp"
+            app:iconTint="#FFE4EE" />
 
         <TextView
             android:id="@+id/tv_today_content_title"
@@ -32,27 +42,38 @@
             android:maxLines="1"
             android:ellipsize="end"
             android:text="新着內容"
-            android:textColor="#FFFFFF"
+            android:textColor="#FFF5F8"
             android:textStyle="bold"
-            android:textSize="14sp" />
+            android:textSize="14.5sp" />
 
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_close_today_content"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+            android:layout_height="36dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minHeight="0dp"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            app:cornerRadius="18dp"
             android:text="加入書籤"
             android:textColor="#FFFFFF"
-            android:backgroundTint="#1565C0"
-            android:textSize="13sp" />
+            android:backgroundTint="#6E4A5E"
+            android:textSize="12.5sp" />
     </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#382834" />
 
     <ProgressBar
         android:id="@+id/progress_today_content"
         style="?android:attr/progressBarStyleHorizontal"
         android:layout_width="match_parent"
-        android:layout_height="4dp"
+        android:layout_height="3dp"
         android:progress="0"
-        android:progressTint="#42A5F5"
+        android:progressTint="#F48FB1"
         android:visibility="gone" />
 
     <FrameLayout
@@ -65,17 +86,29 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent" />
 
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_today_content_cross_search"
-            android:layout_width="58dp"
-            android:layout_height="58dp"
+            android:layout_width="52dp"
+            android:layout_height="52dp"
             android:layout_gravity="bottom|end"
-            android:layout_marginEnd="18dp"
-            android:layout_marginBottom="22dp"
-            android:backgroundTint="#7B1FA2"
-            android:elevation="10dp"
-            android:text="🔍"
-            android:textSize="25sp"
+            android:layout_marginEnd="16dp"
+            android:layout_marginBottom="20dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            app:cornerRadius="26dp"
+            app:backgroundTint="#F48FB1"
+            app:strokeColor="#FCE4EC"
+            app:strokeWidth="1dp"
+            app:icon="@drawable/ic_unified_search"
+            app:iconSize="24dp"
+            app:iconPadding="0dp"
+            app:iconGravity="textStart"
+            app:iconTint="#2B1420"
+            android:elevation="8dp"
+            android:text=""
             android:contentDescription="跨站搜尋"
             android:visibility="gone" />
     </FrameLayout>

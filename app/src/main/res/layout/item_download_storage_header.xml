@@ -1,20 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.cardview.widget.CardView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginStart="2dp"
-    android:layout_marginEnd="2dp"
-    android:layout_marginBottom="4dp"
-    android:backgroundTint="#1E1E1E">
+    android:layout_marginStart="4dp"
+    android:layout_marginEnd="4dp"
+    android:layout_marginTop="4dp"
+    android:layout_marginBottom="6dp"
+    app:cardBackgroundColor="#251C23"
+    app:cardCornerRadius="14dp"
+    app:cardElevation="2dp">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:paddingStart="10dp"
-        android:paddingEnd="10dp"
-        android:paddingTop="4dp"
-        android:paddingBottom="4dp">
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:paddingTop="5dp"
+        android:paddingBottom="5dp">
 
         <!-- 預設單行緊湊摘要列，點擊可展開完整儲存路徑與設定 -->
         <LinearLayout
@@ -32,7 +36,7 @@
                 android:layout_weight="1"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:textColor="#DDDDDD"
+                android:textColor="#F5DCE6"
                 android:textSize="11.5sp" />
 
             <TextView
@@ -41,7 +45,7 @@
                 android:layout_height="wrap_content"
                 android:paddingStart="8dp"
                 android:text="管理 ▾"
-                android:textColor="#BB86FC"
+                android:textColor="#F48FB1"
                 android:textSize="11.5sp"
                 android:textStyle="bold" />
         </LinearLayout>
@@ -69,10 +73,10 @@
                     android:layout_weight="1"
                     android:ellipsize="middle"
                     android:maxLines="1"
-                    android:textColor="#FFFFFF"
+                    android:textColor="#FFF5F8"
                     android:textSize="12sp" />
 
-                <Button
+                <com.google.android.material.button.MaterialButton
                     android:id="@+id/btn_choose_download_folder"
                     android:layout_width="wrap_content"
                     android:layout_height="32dp"
@@ -80,12 +84,15 @@
                     android:insetBottom="0dp"
                     android:minWidth="0dp"
                     android:minHeight="0dp"
-                    android:paddingStart="9dp"
-                    android:paddingEnd="9dp"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    app:cornerRadius="10dp"
+                    app:backgroundTint="#D85A87"
+                    android:textColor="#FFFFFF"
                     android:text="資料夾"
                     android:textSize="10.5sp" />
 
-                <Button
+                <com.google.android.material.button.MaterialButton
                     android:id="@+id/btn_import_download_files"
                     android:layout_width="wrap_content"
                     android:layout_height="32dp"
@@ -94,12 +101,15 @@
                     android:insetBottom="0dp"
                     android:minWidth="0dp"
                     android:minHeight="0dp"
-                    android:paddingStart="9dp"
-                    android:paddingEnd="9dp"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    app:cornerRadius="10dp"
+                    app:backgroundTint="#5FA896"
+                    android:textColor="#FFFFFF"
                     android:text="匯入"
                     android:textSize="10.5sp" />
 
-                <Button
+                <com.google.android.material.button.MaterialButton
                     android:id="@+id/btn_reset_download_folder"
                     android:layout_width="wrap_content"
                     android:layout_height="32dp"
@@ -108,8 +118,11 @@
                     android:insetBottom="0dp"
                     android:minWidth="0dp"
                     android:minHeight="0dp"
-                    android:paddingStart="9dp"
-                    android:paddingEnd="9dp"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    app:cornerRadius="10dp"
+                    app:backgroundTint="#4A3846"
+                    android:textColor="#FFF5F8"
                     android:text="預設"
                     android:textSize="10.5sp" />
             </LinearLayout>
@@ -121,42 +134,46 @@
                 android:layout_height="6dp"
                 android:layout_marginTop="6dp"
                 android:max="1000"
-                android:progressTint="#BB86FC" />
+                android:progressTint="#F48FB1" />
 
             <TextView
                 android:id="@+id/tv_download_phone_free"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:textColor="#9E9E9E"
+                android:textColor="#B095A2"
                 android:textSize="10.5sp" />
 
-            <Button
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_pc_recording_library"
+                style="@style/Widget.JAV.ToolbarButton"
                 android:layout_width="match_parent"
-                android:layout_height="36dp"
+                android:layout_height="38dp"
                 android:layout_marginTop="6dp"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:minHeight="0dp"
-                android:backgroundTint="#2C2C2C"
+                app:cornerRadius="12dp"
+                app:backgroundTint="#332631"
                 android:text="PC 錄影庫  ·  掃描與播放電腦錄影"
                 android:textAllCaps="false"
-                android:textColor="#FFFFFF"
+                android:textColor="#FFF5F8"
                 android:textSize="12sp" />
 
-            <Button
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_rebuild_download_thumbs"
+                style="@style/Widget.JAV.ToolbarButton"
                 android:layout_width="match_parent"
-                android:layout_height="36dp"
-                android:layout_marginTop="5dp"
+                android:layout_height="38dp"
+                android:layout_marginTop="6dp"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:minHeight="0dp"
-                android:backgroundTint="#2C2C2C"
+                app:cornerRadius="12dp"
+                app:backgroundTint="#332631"
                 android:text="🖼 補救／重建縮圖"
                 android:textAllCaps="false"
-                android:textColor="#FFFFFF"
+                android:textColor="#FFF5F8"
                 android:textSize="12sp" />
         </LinearLayout>
     </LinearLayout>

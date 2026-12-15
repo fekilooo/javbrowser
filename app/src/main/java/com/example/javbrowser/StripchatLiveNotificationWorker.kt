@@ -163,7 +163,8 @@ class StripchatLiveNotificationWorker(
 
         targets.forEach { target ->
             val notificationId = NOTIFICATION_ID_BASE + (target.key.hashCode() and 0x0FFF)
-            val openIntent = Intent(context, MainActivity::class.java).apply {
+            val openIntent = (context.packageManager.getLaunchIntentForPackage(context.packageName)
+                ?: Intent(context, MainActivity::class.java)).apply {
                 putExtra(MainActivity.EXTRA_URL, target.url)
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_CLEAR_TOP or

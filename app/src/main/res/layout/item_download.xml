@@ -1,9 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.cardview.widget.CardView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
+    android:layout_marginStart="6dp"
+    android:layout_marginEnd="6dp"
     android:layout_marginBottom="10dp"
-    android:backgroundTint="#1E1E1E">
+    app:cardBackgroundColor="#251C23"
+    app:cardCornerRadius="16dp"
+    app:cardElevation="2dp">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -21,7 +26,7 @@
                 android:layout_width="88dp"
                 android:layout_height="124dp"
                 android:layout_marginEnd="12dp"
-                android:background="#333333"
+                android:background="#332631"
                 android:contentDescription="影片封面"
                 android:scaleType="centerCrop" />
 
@@ -37,8 +42,8 @@
                     android:layout_height="wrap_content"
                     android:ellipsize="end"
                     android:maxLines="3"
-                    android:textColor="#FFFFFF"
-                    android:textSize="16sp"
+                    android:textColor="#FFF5F8"
+                    android:textSize="15.5sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -48,7 +53,7 @@
                     android:layout_marginTop="6dp"
                     android:ellipsize="end"
                     android:maxLines="3"
-                    android:textColor="#BBBBBB"
+                    android:textColor="#D7BFC9"
                     android:textSize="12sp" />
 
                 <TextView
@@ -56,7 +61,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="7dp"
-                    android:textColor="#BB86FC"
+                    android:textColor="#F48FB1"
                     android:textSize="13sp" />
 
                 <ProgressBar
@@ -66,7 +71,7 @@
                     android:layout_height="6dp"
                     android:layout_marginTop="8dp"
                     android:max="100"
-                    android:progressTint="#8B00FF" />
+                    android:progressTint="#F48FB1" />
 
                 <TextView
                     android:id="@+id/tv_download_file_info"
@@ -75,7 +80,7 @@
                     android:layout_marginTop="7dp"
                     android:ellipsize="middle"
                     android:maxLines="2"
-                    android:textColor="#9E9E9E"
+                    android:textColor="#B095A2"
                     android:textSize="11sp" />
 
                 <TextView
@@ -83,7 +88,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="3dp"
-                    android:textColor="#777777"
+                    android:textColor="#9F8691"
                     android:textSize="11sp" />
             </LinearLayout>
         </LinearLayout>
@@ -91,35 +96,63 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="10dp"
             android:gravity="end"
             android:orientation="horizontal">
 
-            <Button
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_download_open"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                android:layout_height="36dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minHeight="0dp"
+                app:cornerRadius="12dp"
+                app:backgroundTint="#D85A87"
+                android:textColor="#FFFFFF"
+                android:textSize="12.5sp"
                 android:text="播放" />
 
-            <Button
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_download_cancel"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                android:layout_height="36dp"
                 android:layout_marginStart="6dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minHeight="0dp"
+                app:cornerRadius="12dp"
+                app:backgroundTint="#5C4756"
+                android:textColor="#FFF5F8"
+                android:textSize="12.5sp"
                 android:text="取消" />
 
-            <Button
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_download_retry"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                android:layout_height="36dp"
                 android:layout_marginStart="6dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minHeight="0dp"
+                app:cornerRadius="12dp"
+                app:backgroundTint="#B56594"
+                android:textColor="#FFFFFF"
+                android:textSize="12.5sp"
                 android:text="重試" />
 
-            <Button
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_download_delete"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                android:layout_height="36dp"
                 android:layout_marginStart="6dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minHeight="0dp"
+                app:cornerRadius="12dp"
+                app:backgroundTint="#E05A6D"
+                android:textColor="#FFFFFF"
+                android:textSize="12.5sp"
                 android:text="刪除" />
         </LinearLayout>
     </LinearLayout>

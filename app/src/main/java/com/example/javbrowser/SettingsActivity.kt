@@ -16,6 +16,8 @@ class SettingsActivity : LocalizedActivity() {
     private lateinit var switchLock: SwitchCompat
     private lateinit var switchScreenSecure: SwitchCompat
     private lateinit var switchStripchatLiveNotify: SwitchCompat
+    private lateinit var rgStripchatMultiSlots: RadioGroup
+    private lateinit var rgStripchatQualityMode: RadioGroup
     private lateinit var switchAlwaysInternalPlayer: SwitchCompat
     private lateinit var radioGroup: RadioGroup
     private lateinit var btnBack: Button
@@ -75,6 +77,8 @@ class SettingsActivity : LocalizedActivity() {
         switchLock = findViewById(R.id.switch_lock)
         switchScreenSecure = findViewById(R.id.switch_screen_secure)
         switchStripchatLiveNotify = findViewById(R.id.switch_stripchat_live_notify)
+        rgStripchatMultiSlots = findViewById(R.id.rg_stripchat_multi_slots)
+        rgStripchatQualityMode = findViewById(R.id.rg_stripchat_quality_mode)
         switchAlwaysInternalPlayer = findViewById(R.id.switch_always_internal_player)
         radioGroup = findViewById(R.id.radio_group_icon)
         btnBack = findViewById(R.id.btn_back)
@@ -113,6 +117,19 @@ class SettingsActivity : LocalizedActivity() {
         switchLock.isChecked = privacySettings.isLockEnabled
         switchScreenSecure.isChecked = privacySettings.isScreenSecure
         switchStripchatLiveNotify.isChecked = privacySettings.stripchatLiveNotifyEnabled
+        when (privacySettings.stripchatMultiMonitorMaxSlots) {
+            6 -> findViewById<RadioButton>(R.id.rb_stripchat_slots_6).isChecked = true
+            9 -> findViewById<RadioButton>(R.id.rb_stripchat_slots_9).isChecked = true
+            else -> findViewById<RadioButton>(R.id.rb_stripchat_slots_4).isChecked = true
+        }
+        when (privacySettings.stripchatMultiMonitorQualityMode) {
+            PrivacySettings.MULTI_QUALITY_720P ->
+                findViewById<RadioButton>(R.id.rb_stripchat_quality_720p).isChecked = true
+            PrivacySettings.MULTI_QUALITY_AUTO ->
+                findViewById<RadioButton>(R.id.rb_stripchat_quality_auto).isChecked = true
+            else ->
+                findViewById<RadioButton>(R.id.rb_stripchat_quality_highest).isChecked = true
+        }
         switchAlwaysInternalPlayer.isChecked = privacySettings.alwaysUseInternalPlayer
         etDoubleTapSeekSeconds.setText(privacySettings.doubleTapSeekSeconds.toString())
         etPlayerShortSeekSeconds.setText(privacySettings.playerShortSeekSeconds.toString())
@@ -155,6 +172,43 @@ class SettingsActivity : LocalizedActivity() {
             if (language != LanguageManager.preference(this)) {
                 LanguageManager.setPreference(this, language)
                 recreate()
+            }
+        }
+
+        // Stripchat 多畫面監看與錄影上限設定
+        rgStripchatMultiSlots.setOnCheckedChangeListener { _, checkedId ->
+            val maxSlots = when (checkedId) {
+                R.id.rb_stripchat_slots_6 -> 6
+                R.id.rb_stripchat_slots_9 -> 9
+                else -> 4
+            }
+            if (maxSlots != privacySettings.stripchatMultiMonitorMaxSlots) {
+                privacySettings.stripchatMultiMonitorMaxSlots = maxSlots
+                Toast.makeText(
+                    this,
+                    t("Stripchat 多畫面與錄影上限已設為 $maxSlots 格", "Stripchat multi-monitor limit set to $maxSlots slots"),
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+
+        rgStripchatQualityMode.setOnCheckedChangeListener { _, checkedId ->
+            val mode = when (checkedId) {
+                R.id.rb_stripchat_quality_720p -> PrivacySettings.MULTI_QUALITY_720P
+                R.id.rb_stripchat_quality_auto -> PrivacySettings.MULTI_QUALITY_AUTO
+                else -> PrivacySettings.MULTI_QUALITY_HIGHEST
+            }
+            if (mode != privacySettings.stripchatMultiMonitorQualityMode) {
+                privacySettings.stripchatMultiMonitorQualityMode = mode
+                val toastText = when (mode) {
+                    PrivacySettings.MULTI_QUALITY_720P ->
+                        t("多畫面已鎖定單一 720p 畫質", "Multi-monitor locked to single 720p stream")
+                    PrivacySettings.MULTI_QUALITY_AUTO ->
+                        t("多畫面已改為自適應畫質", "Adaptive quality enabled for multi-monitor")
+                    else ->
+                        t("多畫面已鎖定單一最高畫質（1080p 優先）", "Multi-monitor locked to single highest quality (1080p preferred)")
+                }
+                Toast.makeText(this, toastText, Toast.LENGTH_SHORT).show()
             }
         }
 

@@ -1,73 +1,94 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="#121212">
+    android:background="#1A1419">
 
     <!-- Header -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="54dp"
         android:orientation="horizontal"
-        android:padding="12dp"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
         android:gravity="center_vertical"
-        android:background="#1E1E1E">
+        android:background="#221920">
 
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_back_today"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="← 返回"
-            android:textSize="13sp"
-            android:textColor="#FFFFFF"
-            android:backgroundTint="#333333"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp" />
+            style="@style/Widget.JAV.ToolbarButton"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:contentDescription="返回"
+            android:text=""
+            app:cornerRadius="12dp"
+            app:icon="@drawable/ic_nav_back"
+            app:iconGravity="textStart"
+            app:iconPadding="0dp"
+            app:iconSize="20dp"
+            app:iconTint="#FFE4EE" />
 
         <TextView
             android:id="@+id/tv_today_header"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="📅 近3日新着"
-            android:textColor="#FFFFFF"
-            android:textSize="16sp"
+            android:text="近3日新着"
+            android:textColor="#FFF5F8"
+            android:textSize="17.5sp"
             android:textStyle="bold"
             android:gravity="center" />
 
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_refresh_today"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="↺ 更新"
-            android:textSize="12sp"
-            android:textColor="#FFFFFF"
-            android:backgroundTint="#1565C0"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp" />
+            style="@style/Widget.JAV.ToolbarButton"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:contentDescription="更新"
+            android:text=""
+            app:cornerRadius="12dp"
+            app:backgroundTint="#D85A87"
+            app:strokeWidth="0dp"
+            app:icon="@drawable/ic_nav_refresh"
+            app:iconGravity="textStart"
+            app:iconPadding="0dp"
+            app:iconSize="19dp"
+            app:iconTint="#FFFFFF" />
 
     </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#382834" />
 
     <!-- Status bar -->
     <TextView
         android:id="@+id/tv_today_status"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:padding="8dp"
+        android:padding="7dp"
         android:text="準備中..."
-        android:textColor="#BB86FC"
+        android:textColor="#F48FB1"
         android:textSize="12sp"
         android:gravity="center"
-        android:background="#1A1A1A" />
+        android:background="#20171E" />
 
     <ProgressBar
         android:id="@+id/progress_today"
         android:layout_width="match_parent"
-        android:layout_height="4dp"
+        android:layout_height="3dp"
         style="?android:attr/progressBarStyleHorizontal"
         android:indeterminate="true"
-        android:progressTint="#BB86FC"
+        android:progressTint="#F48FB1"
         android:visibility="visible" />
 
     <androidx.recyclerview.widget.RecyclerView
@@ -76,6 +97,7 @@
         android:layout_height="0dp"
         android:layout_weight="1"
         android:clipToPadding="false"
-        android:paddingBottom="8dp" />
+        android:paddingTop="4dp"
+        android:paddingBottom="12dp" />
 
 </LinearLayout>

@@ -165,7 +165,7 @@ class TodayContentActivity : LocalizedActivity() {
         val isSaved = targetUrl.isNotBlank() && favoritesManager.getFavorites().any { it.url == targetUrl }
         btnBookmark.text = if (isSaved) "已收藏" else "加入書籤"
         btnBookmark.backgroundTintList = ColorStateList.valueOf(
-            Color.parseColor(if (isSaved) "#7B1FA2" else "#1565C0")
+            Color.parseColor(if (isSaved) "#D85A87" else "#6E4A5E")
         )
     }
 }
