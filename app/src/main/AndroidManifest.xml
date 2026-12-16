@@ -198,7 +198,7 @@
             android:launchMode="singleTop"
             android:excludeFromRecents="true"
             android:screenOrientation="portrait"
-            android:theme="@style/Theme.AppCompat.NoActionBar" />
+            android:theme="@style/Theme.JAVBrowser" />
     </application>
 
 </manifest>

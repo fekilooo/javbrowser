@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.5 - 2026-12-16
+
+- Fix a startup crash when app lock is enabled. The lock screen now uses the app's Material theme, allowing the PIN keypad and biometric button to load.
+
 ## 1.2.4 - 2026-12-15
 
 ### Stripchat live board and monitoring
