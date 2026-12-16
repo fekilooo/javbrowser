@@ -156,8 +156,12 @@ class StripchatMultiMonitorActivity : LocalizedActivity() {
     }
 
     private lateinit var gridContainer: FrameLayout
-    private lateinit var floatingTopBarScroll: android.widget.HorizontalScrollView
-    private lateinit var floatingTopBar: LinearLayout
+    private lateinit var floatingTopBarContainer: LinearLayout
+    private lateinit var topBarRow1Scroll: android.widget.HorizontalScrollView
+    private lateinit var topBarRow1: LinearLayout
+    private lateinit var topBarRow2Scroll: android.widget.HorizontalScrollView
+    private lateinit var topBarRow2: LinearLayout
+    private lateinit var btnBack: Button
     private lateinit var btnCornerMenu: TextView
     private lateinit var privacyBackdropView: View
     private lateinit var stageDividerTouchView: FrameLayout
@@ -188,6 +192,7 @@ class StripchatMultiMonitorActivity : LocalizedActivity() {
     private var customStageRatioPortrait: Float? = null
     private var isDraggingStageDivider: Boolean = false
     private var lastDividerTapAtMs: Long = 0L
+    private var lastTopBarLandscape: Boolean? = null
     private var controlsLocked: Boolean = false
     private var currentPage: Int = 0
     private var focusedSlotIndex: Int = -1
@@ -454,34 +459,68 @@ class StripchatMultiMonitorActivity : LocalizedActivity() {
             gridContainer.addView(slot.container)
         }
 
-        // 頂部極簡浮動工具列（支援橫向滑動，預設隱藏，懸浮覆蓋在頂層，不擠壓畫面）
-        floatingTopBarScroll = android.widget.HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            setBackgroundColor(Color.parseColor("#E01A1419"))
-            setPadding(dp(4), 0, dp(42), 0)
+        // 頂部極簡浮動工具列（直立自動緊湊雙排免滑動、橫放維持單排；預設隱藏懸浮覆蓋不擠壓畫面）
+        floatingTopBarContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#E61A1419"))
+            }
             visibility = View.GONE
             isClickable = true
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
-                dp(38),
+                FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP
             )
         }
-        floatingTopBar = LinearLayout(this).apply {
+
+        topBarRow1Scroll = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            isFillViewport = true
+            setPadding(dp(4), 0, dp(42), 0)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(36)
+            )
+        }
+        topBarRow1 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(2), dp(3), dp(6), dp(3))
+            setPadding(dp(2), dp(3), dp(4), dp(3))
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
         }
-        floatingTopBarScroll.addView(floatingTopBar)
+        topBarRow1Scroll.addView(topBarRow1)
 
-        val btnBack = createHeaderButton("←", "#332631", strokeHex = "#5A4052") {
+        topBarRow2Scroll = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            isFillViewport = true
+            setPadding(dp(4), 0, dp(4), 0)
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(34)
+            )
+        }
+        topBarRow2 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), dp(1), dp(2), dp(4))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+        topBarRow2Scroll.addView(topBarRow2)
+
+        floatingTopBarContainer.addView(topBarRow1Scroll)
+        floatingTopBarContainer.addView(topBarRow2Scroll)
+
+        btnBack = createHeaderButton("←", "#332631", strokeHex = "#5A4052") {
             handleExitRequest()
         }
-        floatingTopBar.addView(btnBack)
 
         tvHeaderStatus = TextView(this).apply {
             setTextColor(Color.parseColor("#FFF5F8"))
@@ -495,14 +534,12 @@ class StripchatMultiMonitorActivity : LocalizedActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
         }
-        floatingTopBar.addView(tvHeaderStatus)
 
         btnAddSlot = createHeaderButton("＋", "#D85A87", strokeHex = "#66F8BBD0") {
             mainHandler.removeCallbacks(autoHideControlsRunnable)
             showAddSlotDialog()
         }
         btnAddSlot.visibility = if (targets.size < maxAllowedSlots) View.VISIBLE else View.GONE
-        floatingTopBar.addView(btnAddSlot)
 
         btnStageToggle = createHeaderButton("👑主從", "#332631", strokeHex = "#5A4052") {
             if (slots.size < 2) {
@@ -518,7 +555,6 @@ class StripchatMultiMonitorActivity : LocalizedActivity() {
             applyGridLayout()
             scheduleAutoHideControls()
         }
-        floatingTopBar.addView(btnStageToggle)
 
         btnFitToggle = createHeaderButton("▣智慧", "#4E8A7D", strokeHex = "#669AD6C8") {
             videoFitMode = when (videoFitMode) {
@@ -542,7 +578,6 @@ class StripchatMultiMonitorActivity : LocalizedActivity() {
             Toast.makeText(this, label, Toast.LENGTH_SHORT).show()
             scheduleAutoHideControls()
         }
-        floatingTopBar.addView(btnFitToggle)
 
         btnLayoutToggle = createHeaderButton("${gridMode}格", "#D85A87", strokeHex = "#66F8BBD0") {
             val modes = availableGridModes()
@@ -567,7 +602,6 @@ class StripchatMultiMonitorActivity : LocalizedActivity() {
         if (targets.size <= 2) {
             btnLayoutToggle.visibility = View.GONE
         }
-        floatingTopBar.addView(btnLayoutToggle)
 
         btnPageToggle = createHeaderButton("1/2", "#3A2B36", strokeHex = "#5A4052") {
             val totalPages = totalPageCount()
@@ -581,30 +615,25 @@ class StripchatMultiMonitorActivity : LocalizedActivity() {
             scheduleAutoHideControls()
         }
         btnPageToggle.visibility = View.GONE
-        floatingTopBar.addView(btnPageToggle)
 
         btnPresets = createHeaderButton("📁組合", "#332631", strokeHex = "#5A4052") {
             mainHandler.removeCallbacks(autoHideControlsRunnable)
             showPresetManagerDialog()
         }
-        floatingTopBar.addView(btnPresets)
 
         btnBatchRecord = createHeaderButton("●全錄", "#D84A67", strokeHex = "#66FFC6D4") {
             toggleBatchRecording()
             scheduleAutoHideControls()
         }
-        floatingTopBar.addView(btnBatchRecord)
 
         btnLock = createHeaderButton("🔒", "#332631", strokeHex = "#5A4052") {
             setControlsLocked(true)
         }
-        floatingTopBar.addView(btnLock)
 
         btnPrivacy = createHeaderButton("◼隱私", "#2B1F28", strokeHex = "#5A4052", textHex = "#F8BBD0") {
             hideTransientControls()
             requestPrivacyMode()
         }
-        floatingTopBar.addView(btnPrivacy)
 
         btnChatToggle = createHeaderButton("💬", "#4E8A7D", strokeHex = "#669AD6C8") {
             chatOverlayVisible = !chatOverlayVisible
@@ -612,16 +641,15 @@ class StripchatMultiMonitorActivity : LocalizedActivity() {
             updateHeaderControls()
             scheduleAutoHideControls()
         }
-        floatingTopBar.addView(btnChatToggle)
 
         btnMuteAll = createHeaderButton("🔇", "#332631", strokeHex = "#5A4052") {
             muteAllSlots()
             Toast.makeText(this, "已切換為全靜音", Toast.LENGTH_SHORT).show()
             scheduleAutoHideControls()
         }
-        floatingTopBar.addView(btnMuteAll)
 
-        root.addView(floatingTopBarScroll)
+        applyTopBarOrientationLayout(isGridLandscape(), force = true)
+        root.addView(floatingTopBarContainer)
 
         // 右上角極小半透明控制膠囊（平時僅占 24dp 高度，長按秒進黑幕隱私）
         btnCornerMenu = TextView(this).apply {
@@ -1269,7 +1297,7 @@ class StripchatMultiMonitorActivity : LocalizedActivity() {
         if (controlsLocked) return
         controlsVisible = true
         activeSlotMenuIndex = slotIndex
-        floatingTopBarScroll.visibility = View.VISIBLE
+        floatingTopBarContainer.visibility = View.VISIBLE
         slots.forEach { slot ->
             slot.slotActionBar.visibility = if (slot.index == slotIndex) View.VISIBLE else View.GONE
         }
@@ -1280,9 +1308,102 @@ class StripchatMultiMonitorActivity : LocalizedActivity() {
         mainHandler.removeCallbacks(autoHideControlsRunnable)
         controlsVisible = false
         activeSlotMenuIndex = -1
-        floatingTopBarScroll.visibility = View.GONE
+        floatingTopBarContainer.visibility = View.GONE
         slots.forEach { slot ->
             slot.slotActionBar.visibility = View.GONE
+        }
+    }
+
+    /**
+     * 頂部浮動選單依螢幕方向自適應：
+     * - 橫放：維持單排極薄（38dp）橫向列。
+     * - 直放：自動分為緊湊雙排（上排狀態與錄影/隱私/靜音，下排佈局與工具），無需橫滑即可一眼全覽。
+     */
+    private fun applyTopBarOrientationLayout(isLandscape: Boolean, force: Boolean = false) {
+        if (!::floatingTopBarContainer.isInitialized) return
+        if (!force && lastTopBarLandscape == isLandscape) return
+        lastTopBarLandscape = isLandscape
+
+        topBarRow1.removeAllViews()
+        topBarRow2.removeAllViews()
+
+        val allButtons = listOf(
+            btnBack, btnAddSlot, btnStageToggle, btnFitToggle, btnLayoutToggle,
+            btnPageToggle, btnPresets, btnBatchRecord, btnLock, btnPrivacy,
+            btnChatToggle, btnMuteAll
+        )
+        val btnHeight = dp(if (isLandscape) 28 else 26)
+        val hPad = dp(if (isLandscape) 8 else 7)
+        val fontSp = if (isLandscape) 11f else 10.5f
+        val gap = dp(4)
+
+        allButtons.forEach { btn ->
+            btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSp)
+            btn.setPadding(hPad, dp(1), hPad, dp(1))
+        }
+
+        if (isLandscape) {
+            (topBarRow1Scroll.layoutParams as? LinearLayout.LayoutParams)?.height = dp(38)
+            topBarRow2Scroll.visibility = View.GONE
+            tvHeaderStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            tvHeaderStatus.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            val singleRowItems = listOf<View>(
+                btnBack, tvHeaderStatus, btnAddSlot, btnStageToggle, btnFitToggle,
+                btnLayoutToggle, btnPageToggle, btnPresets, btnBatchRecord,
+                btnLock, btnPrivacy, btnChatToggle, btnMuteAll
+            )
+            singleRowItems.forEachIndexed { idx, v ->
+                if (v is Button) {
+                    v.layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        btnHeight
+                    ).apply {
+                        marginStart = if (idx == 0) 0 else gap
+                    }
+                }
+                topBarRow1.addView(v)
+            }
+        } else {
+            (topBarRow1Scroll.layoutParams as? LinearLayout.LayoutParams)?.height = dp(34)
+            topBarRow2Scroll.visibility = View.VISIBLE
+            tvHeaderStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            tvHeaderStatus.layoutParams = LinearLayout.LayoutParams(
+                0,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                1f
+            )
+
+            // 第一排：返回 + 彈性狀態列 + 高頻操作（全錄 / 隱私 / 全靜音）
+            val row1Items = listOf<View>(btnBack, tvHeaderStatus, btnBatchRecord, btnPrivacy, btnMuteAll)
+            row1Items.forEachIndexed { idx, v ->
+                if (v is Button) {
+                    v.layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        btnHeight
+                    ).apply {
+                        marginStart = if (idx == 0) 0 else gap
+                    }
+                }
+                topBarRow1.addView(v)
+            }
+
+            // 第二排：佈局與常用工具（＋ / 👑主從 / ▣智慧 / 格數 / 換頁 / 📁組合 / 💬 / 🔒）
+            val row2Items = listOf<View>(
+                btnAddSlot, btnStageToggle, btnFitToggle, btnLayoutToggle,
+                btnPageToggle, btnPresets, btnChatToggle, btnLock
+            )
+            row2Items.forEachIndexed { idx, v ->
+                v.layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    btnHeight
+                ).apply {
+                    marginStart = if (idx == 0) 0 else gap
+                }
+                topBarRow2.addView(v)
+            }
         }
     }
 
@@ -1457,7 +1578,7 @@ class StripchatMultiMonitorActivity : LocalizedActivity() {
     }
 
     private fun effectivePageSize(): Int =
-        if (stageMode && slots.size >= 2) minOf(5, slots.size) else gridMode
+        if (stageMode && slots.isNotEmpty()) slots.size else gridMode
 
     private fun totalPageCount(): Int {
         val pageSize = effectivePageSize().coerceAtLeast(1)
@@ -1473,6 +1594,7 @@ class StripchatMultiMonitorActivity : LocalizedActivity() {
 
     private fun applyGridLayout() {
         val isLandscape = isGridLandscape()
+        applyTopBarOrientationLayout(isLandscape)
         val totalW = gridContainer.width
         val totalH = gridContainer.height
         val totalPages = totalPageCount()

@@ -6,6 +6,32 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StripchatWatchStateTest {
+    @Test fun denseStageFitsAllTilesAndCentersIncompleteRows() {
+        for (landscape in listOf(true, false)) {
+            val width = if (landscape) 2800 else 1260
+            val height = if (landscape) 1260 else 2800
+            val columns = if (landscape) 2 else 3
+            for (count in 6..9) {
+                val rects = MultiMonitorLayoutCalculator.computeStageLayout(width, height, landscape, count)
+                assertEquals(count, rects.size)
+                val main = rects.first()
+                val areaLeft = if (landscape) main.width else 0
+                val areaTop = if (landscape) 0 else main.height
+                val rows = rects.drop(1).groupBy { it.top }.values.toList()
+                assertEquals((count - 2) / columns + 1, rows.size)
+                assertEquals(areaTop, rows.first().first().top)
+                assertEquals(height, rows.last().first().let { it.top + it.height })
+                for (row in rows) {
+                    val leftGap = row.first().left - areaLeft
+                    val rightGap = width - (row.last().left + row.last().width)
+                    assertTrue(leftGap >= 0 && rightGap >= 0)
+                    assertTrue(kotlin.math.abs(rightGap - leftGap) <= 1)
+                    row.forEach { assertTrue(kotlin.math.abs(it.width - (width - areaLeft) / columns) <= 1) }
+                }
+            }
+        }
+    }
+
     @Test fun manualZoomPansOnlyAcrossVisibleOverflow() {
         fun pan(zoom: Float) = MultiMonitorLayoutCalculator.computeCoverPanPosition(
             50f, 50f, 100f, -100f, 400, 400, 1600, 800, manualZoom = zoom

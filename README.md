@@ -8,7 +8,11 @@
 
 JAV Browser combines a site-aware WebView browser with stream detection, an internal fullscreen player, external-player handoff, direct MP4/HLS downloads, a searchable bookmark library, local-video management, and cloud-updatable ad-filter rules.
 
-## Version 1.2.5
+## Version 1.2.6
+
+The Stripchat main-and-secondary layout now fits six to nine rooms on one page in either orientation. Incomplete rows are centered. The regular grid remains available for equal-sized tiles.
+
+### Version 1.2.5 improvements
 
 Fixes a crash when reopening the app with app lock enabled. The lock screen loads with the PIN keypad and biometric unlock controls.
 

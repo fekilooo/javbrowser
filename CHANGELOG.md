@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.6 - 2026-12-16
+
+- Show all six to nine Stripchat rooms on one page in the main-and-secondary layout.
+- In landscape, keep the main room on the left and arrange secondary rooms in two columns on the right. In portrait, keep the main room on top and arrange secondary rooms in three columns below. Center incomplete rows in either orientation.
+- Adjust automatic main-room sizing for larger groups to leave more room for secondary tiles. Keep the existing layouts for four and five rooms and the regular nine-tile grid.
+- Reflow the monitor toolbar into two scrollable rows in portrait so layout and room controls remain reachable.
+
 ## 1.2.5 - 2026-12-16
 
 - Fix a startup crash when app lock is enabled. The lock screen now uses the app's Material theme, allowing the PIN keypad and biometric button to load.

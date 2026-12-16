@@ -520,6 +520,7 @@ internal object MultiMonitorLayoutCalculator {
 
         val result = ArrayList<SlotRect>(visibleCount)
         val subCount = visibleCount - 1
+        val useCompactStage = visibleCount >= 6
         val aspect = if (mainVideoWidth > 0 && mainVideoHeight > 0) {
             (mainVideoWidth.toDouble() / mainVideoHeight.toDouble()).coerceIn(0.45, 2.2)
         } else {
@@ -527,18 +528,23 @@ internal object MultiMonitorLayoutCalculator {
         }
 
         if (isLandscape) {
-            // 橫放主從：左主右從（右側單一垂直列由上到下）
+            // 橫放主從：左主右從，較多從畫面時分兩欄。
             val stageW = if (customStageRatio != null && customStageRatio.isFinite()) {
                 val clamped = clampStageRatio(customStageRatio)
                 (totalW * clamped).toInt().coerceIn(1, (totalW - 1).coerceAtLeast(1))
             } else {
-                val minStageW = ((totalW * 42) / 100).coerceAtLeast(1)
-                val maxStageW = ((totalW * 78) / 100).coerceAtMost((totalW - 1).coerceAtLeast(1)).coerceAtLeast(minStageW)
+                val minStageW = (totalW * (if (useCompactStage) 50 else 42) / 100).coerceAtLeast(1)
+                val maxStageW = (totalW * (if (useCompactStage) 60 else 78) / 100)
+                    .coerceAtMost((totalW - 1).coerceAtLeast(1)).coerceAtLeast(minStageW)
                 val idealW = (totalH * aspect).toInt()
                 idealW.coerceIn(minStageW, maxStageW)
             }
             val subW = (totalW - stageW).coerceAtLeast(1)
             result.add(SlotRect(left = 0, top = 0, width = stageW, height = totalH))
+            if (useCompactStage) {
+                appendCenteredStageTiles(result, stageW, 0, subW, totalH, subCount, columns = 2)
+                return result
+            }
             for (i in 0 until subCount) {
                 val y0 = (i * totalH) / subCount
                 val y1 = ((i + 1) * totalH) / subCount
@@ -557,13 +563,18 @@ internal object MultiMonitorLayoutCalculator {
                 val clamped = clampStageRatio(customStageRatio)
                 (totalH * clamped).toInt().coerceIn(1, (totalH - 1).coerceAtLeast(1))
             } else {
-                val minStageH = ((totalH * 32) / 100).coerceAtLeast(1)
-                val maxStageH = ((totalH * 66) / 100).coerceAtMost((totalH - 1).coerceAtLeast(1)).coerceAtLeast(minStageH)
+                val minStageH = (totalH * (if (useCompactStage) 35 else 32) / 100).coerceAtLeast(1)
+                val maxStageH = (totalH * (if (useCompactStage) 45 else 66) / 100)
+                    .coerceAtMost((totalH - 1).coerceAtLeast(1)).coerceAtLeast(minStageH)
                 val idealH = (totalW / aspect).toInt()
                 idealH.coerceIn(minStageH, maxStageH)
             }
             val subAreaH = (totalH - stageH).coerceAtLeast(1)
             result.add(SlotRect(left = 0, top = 0, width = totalW, height = stageH))
+            if (useCompactStage) {
+                appendCenteredStageTiles(result, 0, stageH, totalW, subAreaH, subCount, columns = 3)
+                return result
+            }
             val rows = if (subCount <= 3) 1 else 2
             val cols = if (rows == 1) subCount else (subCount + 1) / 2
             for (i in 0 until subCount) {
@@ -584,6 +595,29 @@ internal object MultiMonitorLayoutCalculator {
             }
         }
         return result
+    }
+
+    private fun appendCenteredStageTiles(
+        result: MutableList<SlotRect>,
+        left: Int,
+        top: Int,
+        width: Int,
+        height: Int,
+        count: Int,
+        columns: Int,
+    ) {
+        val rows = (count + columns - 1) / columns
+        for (row in 0 until rows) {
+            val itemsInRow = minOf(columns, count - row * columns)
+            val offset = (width - itemsInRow * width / columns) / 2
+            val rowTop = row * height / rows
+            val rowBottom = (row + 1) * height / rows
+            for (column in 0 until itemsInRow) {
+                val x = column * width / columns
+                val right = (column + 1) * width / columns
+                result.add(SlotRect(left + offset + x, top + rowTop, right - x, rowBottom - rowTop))
+            }
+        }
     }
 
     /**
