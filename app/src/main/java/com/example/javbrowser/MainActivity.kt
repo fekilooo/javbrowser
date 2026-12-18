@@ -172,6 +172,10 @@ class MainActivity : LocalizedActivity() {
     private val stripchatPrivacyHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var stripchatPrivacyHidePinRunnable: Runnable? = null
     private val stripchatRecordingStatusHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val stripchatHistoryHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var stripchatHistoryActive = false
+    private var stripchatHistoryKey: String? = null
+    private var stripchatHistoryRecorded = false
     private val stripchatRecordingStatusExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val stripchatRecordingStatusGeneration = java.util.concurrent.atomic.AtomicInteger(0)
     private val stripchatRecordingStatusCheckInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -483,6 +487,8 @@ class MainActivity : LocalizedActivity() {
 
     override fun onResume() {
         super.onResume()
+        stripchatHistoryActive = true
+        stripchatHistoryHandler.postDelayed(stripchatHistoryPoll, 1700L)
         (getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
             .addPrimaryClipChangedListener(homeClipboardListener)
         android.util.Log.d("MAIN", "onResume: isUnlocked=$isUnlocked, isFreshStart=$isFreshStart")
@@ -565,6 +571,8 @@ class MainActivity : LocalizedActivity() {
     }
 
     override fun onPause() {
+        stripchatHistoryActive = false
+        stripchatHistoryHandler.removeCallbacks(stripchatHistoryPoll)
         super.onPause()
         (getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
             .removePrimaryClipChangedListener(homeClipboardListener)
@@ -2373,6 +2381,7 @@ class MainActivity : LocalizedActivity() {
 
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                 super.doUpdateVisitedHistory(view, url, isReload)
+                updateStripchatHistoryRoom(stripchatModelKey(url.orEmpty()))
                 // 頁面歷史更新時（包含 goBack），重設恢復目標 URL
                 // pendingScrollRestoreUrl 在 onBackPressed 中已設定好，這裡不需要額外處理
                 if (url?.contains("stripchat.com", ignoreCase = true) == true && stripchatModelKey(url) != null) {
@@ -6737,6 +6746,34 @@ class MainActivity : LocalizedActivity() {
         }
     }
 
+    private fun updateStripchatHistoryRoom(key: String?) {
+        if (stripchatHistoryKey != key) {
+            stripchatHistoryKey = key
+            stripchatHistoryRecorded = false
+        }
+    }
+
+    private val stripchatHistoryPoll = object : Runnable {
+        override fun run() {
+            if (!stripchatHistoryActive || isFinishing || isDestroyed) return
+            val page = webView.url.orEmpty()
+            val key = stripchatModelKey(page)
+            updateStripchatHistoryRoom(key)
+            if (key != null && !stripchatHistoryRecorded && (!privacySettings.isLockEnabled || isUnlocked)) {
+                val sample = "window.__javStripchatPlaybackProbe.sample(${org.json.JSONObject.quote(page)}, 'history')"
+                webView.evaluateJavascript(stripchatPlaybackProbeJs + "\n" + sample) { value ->
+                    if (value == "true" && stripchatHistoryActive && !isDestroyed && !isFinishing &&
+                        !stripchatHistoryRecorded && stripchatHistoryKey == key &&
+                        stripchatModelKey(webView.url.orEmpty()) == key) {
+                        stripchatHistoryRecorded = true
+                        recordPlaybackPage(page.substringBefore('?').substringBefore('#'), webView.title.orEmpty())
+                    }
+                }
+            }
+            stripchatHistoryHandler.postDelayed(this, 1700L)
+        }
+    }
+
     private fun probeStripchatPagePlayback(sourceUrl: String, callback: (Boolean) -> Unit) {
         val expectedKey = stripchatModelKey(sourceUrl)
         fun samePage() = expectedKey != null && !isDestroyed &&
@@ -7466,8 +7503,6 @@ class MainActivity : LocalizedActivity() {
         val search7MmTvPrefix = org.json.JSONObject.quote("$search7MmTvLabel: ")
         val searchAvplePrefix = org.json.JSONObject.quote("$searchAvpleLabel: ")
         val searchWhosPrefix = org.json.JSONObject.quote("$searchWhosLabel: ")
-        val adHeadline = if (english) "🐱 Lingmao Games — member perks" else "🐱 靈貓遊戲 - 專屬福利特權"
-        val adAction = if (english) "Download" else "前往下載"
 
         val sitesConfigJson = org.json.JSONArray().apply {
             fun addSite(id: String, name: String, url: String, cat: String, abbr: String, tone: String, defRank: Int) {
@@ -7954,40 +7989,6 @@ class MainActivity : LocalizedActivity() {
                         max-width: 100%;
                     }
 
-                    /* 6. 低調收合底部推廣卡 */
-                    .ad-wrap {
-                        position: relative;
-                        margin-top: 14px;
-                    }
-                    .ad-card {
-                        display: flex;
-                        min-height: 52px;
-                        padding: 10px 44px 10px 14px;
-                        align-items: center;
-                        justify-content: space-between;
-                        gap: 8px;
-                        background: linear-gradient(135deg, #4A2D3E 0%, #341F2C 100%);
-                        border: 1px solid rgba(244, 143, 177, 0.16);
-                        border-radius: 14px;
-                        color: #F5DCE6;
-                    }
-                    .ad-main { font-size: 12px; font-weight: 700; line-height: 1.25; }
-                    .ad-action { flex: 0 0 auto; font-size: 11.5px; color: #F48FB1; font-weight: 700; }
-                    .ad-toggle {
-                        position: absolute;
-                        top: 7px;
-                        right: 8px;
-                        width: 28px;
-                        height: 28px;
-                        padding: 0;
-                        border: 0;
-                        border-radius: 8px;
-                        background: rgba(255, 255, 255, 0.08);
-                        color: #E2CCD5;
-                        font-size: 16px;
-                    }
-                    .ad-wrap.collapsed .ad-card { min-height: 40px; padding-top: 6px; padding-bottom: 6px; }
-                    .ad-wrap.collapsed .ad-action { display: none; }
 
                     @media (min-width: 620px) {
                         .site-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -8121,13 +8122,6 @@ class MainActivity : LocalizedActivity() {
                     <div class="site-grid" id="siteGrid"></div>
                 </section>
 
-                <div class="ad-wrap collapsed" id="lingmaoAd">
-                    <a class="ad-card" href="https://www.277sy.com/index.php/Rmiddle/down_ra/?appid=401&tgid=da0003500&type=1">
-                        <span class="ad-main">$adHeadline</span>
-                        <span class="ad-action">$adAction</span>
-                    </a>
-                    <button class="ad-toggle" onclick="toggleLandingAd(event)" aria-label="展開或收合">+</button>
-                </div>
 
                 <script>
                     const searchInput = document.getElementById('searchInput');
@@ -8358,26 +8352,8 @@ class MainActivity : LocalizedActivity() {
                     function showHelp() {
                         Android.showHelpDialog();
                     }
-                    function toggleLandingAd(event) {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        var ad = document.getElementById('lingmaoAd');
-                        var collapsed = ad.classList.toggle('collapsed');
-                        event.currentTarget.textContent = collapsed ? '+' : '−';
-                        try { localStorage.setItem('landingAdCollapsed', collapsed ? '1' : '0'); } catch (e) {}
-                    }
                     window.addEventListener('DOMContentLoaded', function() {
                         renderSiteTabsAndGrid();
-                        try {
-                            var ad = document.getElementById('lingmaoAd');
-                            if (localStorage.getItem('landingAdCollapsed') === '0') {
-                                ad.classList.remove('collapsed');
-                                ad.querySelector('.ad-toggle').textContent = '−';
-                            } else {
-                                ad.classList.add('collapsed');
-                                ad.querySelector('.ad-toggle').textContent = '+';
-                            }
-                        } catch (e) {}
                     });
                     window.addEventListener('pageshow', function() {
                         renderSiteTabsAndGrid();

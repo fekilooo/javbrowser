@@ -8,7 +8,11 @@
 
 JAV Browser combines a site-aware WebView browser with stream detection, an internal fullscreen player, external-player handoff, direct MP4/HLS downloads, a searchable bookmark library, local-video management, and cloud-updatable ad-filter rules.
 
-## Version 1.2.6
+## Version 1.2.7
+
+JavRate downloads use a single connection and automatically wait longer after HTTP 429 rate limits, honoring the server's Retry-After header. Stripchat multi-view adds bookmarking for the selected room, and confirmed playback from website pages and multi-view tiles appears in playback history.
+
+### Version 1.2.6 improvements
 
 The Stripchat main-and-secondary layout now fits six to nine rooms on one page in either orientation. Incomplete rows are centered. The regular grid remains available for equal-sized tiles.
 
@@ -22,7 +26,7 @@ Fixes a crash when reopening the app with app lock enabled. The lock screen load
 - **Player controls:** resume from a saved position, customize seek intervals and playback speeds, and use gestures for brightness and volume.
 - **Interface refresh:** a rose theme, consistent navigation icons, and a two-column bookmark gallery with a list toggle.
 
-Download the APK from [Releases](https://github.com/fekilooo/javbrowser/releases/latest) and see the [Changelog](CHANGELOG.md) for the differences from 1.2.3.
+Download the APK from [Releases](https://github.com/fekilooo/javbrowser/releases/latest) and see the [Changelog](CHANGELOG.md) for version-by-version changes.
 
 ### Previous 1.2.3 improvements
 

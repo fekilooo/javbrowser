@@ -307,7 +307,9 @@ class VideoDownloadService : Service() {
                     DownloadResult(downloadTarget.uri, downloadTarget.fileName.endsWith(".ts"))
                 } else {
                     val partsDirectory = prepareHlsCache(url, parts)
-                    downloadHlsParts(parts, partsDirectory, referer, cookies, cookieSourceUrl, downloadId)
+                    val connections = if (isJavrateDownload(url, referer, cookieSourceUrl)) 1 else HLS_PARALLEL_DOWNLOADS
+                    android.util.Log.i("VIDEO_DOWNLOAD_HTTP", "HLS download connections=$connections")
+                    downloadHlsParts(parts, partsDirectory, referer, cookies, cookieSourceUrl, downloadId, connections)
                     checkCanceled()
                     val downloadTarget = packageHlsParts(partsDirectory, parts.size, baseName, extension, mimeType, downloadId)
                     target = downloadTarget
@@ -1126,6 +1128,12 @@ class VideoDownloadService : Service() {
         cookieSourceUrl: String
     ): String = fetchBytesWithRetry(url, referer, cookies, cookieSourceUrl).toString(Charsets.UTF_8)
 
+    private fun isJavrateDownload(url: String, referer: String, cookieSourceUrl: String): Boolean =
+        currentDownloadTask().javrateLease.get() != null ||
+            AdditionalSiteMedia.hostMatches(referer, "javrate.com") ||
+            AdditionalSiteMedia.hostMatches(cookieSourceUrl, "javrate.com") ||
+            JavrateStreams.isSigned(url) || JavrateStreams.isDirect(url)
+
     private fun fetchBytesWithRetry(
         url: String,
         referer: String,
@@ -1133,7 +1141,9 @@ class VideoDownloadService : Service() {
         cookieSourceUrl: String
     ): ByteArray {
         var lastError: Exception? = null
-        repeat(4) { attempt ->
+        val javrate = isJavrateDownload(url, referer, cookieSourceUrl)
+        val attempts = if (javrate) 6 else 4
+        repeat(attempts) { attempt ->
             checkCanceled()
             try {
                 if (isSurritUrl(url)) {
@@ -1149,9 +1159,15 @@ class VideoDownloadService : Service() {
                 throw e
             } catch (e: Exception) {
                 lastError = e
-                if (attempt < 3) {
+                if (attempt < attempts - 1) {
                     val task = currentDownloadTask()
-                    val message = "連線中斷，正在重試 ${attempt + 1}/3"
+                    val limited = javrate && e is DownloadHttpException && e.status == 429
+                    val delayMs = if (limited) DownloadRetryPolicy.rateLimitDelayMs(attempt, (e as DownloadHttpException).retryAfter)
+                        else 1000L shl attempt
+                    val waitSeconds = delayMs / 1000 + if (delayMs % 1000 > 0) 1 else 0
+                    val message = if (limited) "網站限制頻率，等待 $waitSeconds 秒後重試 ${attempt + 1}/${attempts - 1}"
+                        else "連線中斷，正在重試 ${attempt + 1}/${attempts - 1}"
+                    android.util.Log.i("VIDEO_DOWNLOAD_HTTP", "Download retry rateLimited=$limited waitMs=$delayMs attempt=${attempt + 1}")
                     DownloadRepository.update(this, task.downloadId) {
                         it.copy(message = message, speedBytesPerSecond = 0L)
                     }
@@ -1164,7 +1180,11 @@ class VideoDownloadService : Service() {
                             task.downloadId
                         )
                     )
-                    Thread.sleep(1000L shl attempt)
+                    val started = android.os.SystemClock.elapsedRealtime()
+                    while (android.os.SystemClock.elapsedRealtime() - started < delayMs) {
+                        checkCanceled()
+                        Thread.sleep(minOf(250L, delayMs - (android.os.SystemClock.elapsedRealtime() - started)).coerceAtLeast(1L))
+                    }
                 }
             }
         }
@@ -1256,11 +1276,14 @@ class VideoDownloadService : Service() {
                 "setCookieNames=${setCookieNames(connection.headerFields)}"
         )
         if (responseCode !in 200..299) {
+            val retryAfter = connection.getHeaderField("Retry-After")
             val snippet = runCatching {
                 connection.errorStream?.bufferedReader()?.use { it.readText().take(100) }
             }.getOrNull().orEmpty()
             closeConnection(connection)
-            throw IOException("HTTP $responseCode ${snippet.replace(Regex("\\s+"), " ").trim()}")
+            throw DownloadHttpException(responseCode, retryAfter,
+                if (responseCode == 429) "HTTP 429 網站限制請求頻率，請稍後重試"
+                else "HTTP $responseCode ${snippet.replace(Regex("\\s+"), " ").trim()}")
         }
         return connection
     }
@@ -1641,6 +1664,8 @@ class VideoDownloadService : Service() {
     )
 
     private class DownloadCanceledException : IOException("下載已取消")
+
+    private class DownloadHttpException(val status: Int, val retryAfter: String?, message: String) : IOException(message)
 
     private class DownloadTarget(
         val uri: Uri,

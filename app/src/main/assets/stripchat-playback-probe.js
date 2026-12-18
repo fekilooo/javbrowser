@@ -1,6 +1,6 @@
 (function () {
     if (window.__javStripchatPlaybackProbe) return;
-    var previous = null;
+    var previousByPurpose = Object.create(null);
     function modelKey(value) {
         try {
             var url = new URL(value);
@@ -24,14 +24,16 @@
             return br.width * br.height - ar.width * ar.height;
         })[0] || null;
     }
-    function sample(expectedUrl) {
+    function sample(expectedUrl, purpose) {
+        purpose = purpose === 'history' ? 'history' : 'watch';
+        var previous = previousByPurpose[purpose];
         var key = modelKey(expectedUrl);
         var video = key && key === modelKey(location.href) ? selectVideo() : null;
         // A moving finite-duration preview or 160p private-show preview is not evidence of a public live broadcast.
         var shortSide = video ? Math.min(video.videoWidth || 0, video.videoHeight || 0) : 0;
         if (!video || video.paused || video.ended || video.readyState < 2 ||
             shortSide <= 200 || video.duration !== Infinity || !video.currentSrc) {
-            previous = null;
+            previousByPurpose[purpose] = null;
             return false;
         }
         var current = {key: key, video: video, source: video.currentSrc,
@@ -39,7 +41,7 @@
         var confirmed = !!previous && previous.key === current.key && previous.video === video &&
             previous.source === current.source && current.at - previous.at >= 1000 &&
             current.at - previous.at <= 5000 && current.time - previous.time > 0.1;
-        previous = current;
+        previousByPurpose[purpose] = current;
         return confirmed;
     }
     window.__javStripchatPlaybackProbe = {sample: sample, selectVideo: selectVideo};

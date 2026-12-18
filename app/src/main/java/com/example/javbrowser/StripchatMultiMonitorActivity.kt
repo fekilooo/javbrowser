@@ -95,6 +95,7 @@ class StripchatMultiMonitorActivity : LocalizedActivity() {
         val container: FrameLayout,
         val webView: WebView,
         val tvBadge: TextView,
+        val btnBookmark: TextView,
         val slotActionBar: LinearLayout,
         val btnMute: TextView,
         val btnRecord: TextView,
@@ -120,6 +121,8 @@ class StripchatMultiMonitorActivity : LocalizedActivity() {
         var lastAppendHasData: Boolean = false
         val stopTracker = StripchatStopConfirmationTracker()
         var modelId: Long = 0L
+        var historyRecorded = false
+        var historySampleTime: Double? = null
         var apiPublicLive: Boolean? = null
         var apiStopLabel: String = ""
         var apiLastCheckedAtMs: Long = 0L
@@ -143,6 +146,7 @@ class StripchatMultiMonitorActivity : LocalizedActivity() {
     private val recordingStore by lazy { StripchatStreamRecordingStore.getInstance(applicationContext) }
     private val blockList by lazy { AdFilterRules(this).getCommonBlockList().toSet() }
     private val privacySettings by lazy { PrivacySettings(this) }
+    private val favoritesManager by lazy { FavoritesManager(this) }
     private val mainHandler = Handler(Looper.getMainLooper())
     private val slots = mutableListOf<MonitorSlot>()
     private val statusApiExecutor = java.util.concurrent.Executors.newFixedThreadPool(2)
@@ -790,6 +794,15 @@ class StripchatMultiMonitorActivity : LocalizedActivity() {
         }
         container.addView(tvBadge)
 
+        val btnBookmark = createSlotIconButton("♡", first = true).apply {
+            visibility = View.GONE
+            contentDescription = "加入主播書籤"
+            layoutParams = FrameLayout.LayoutParams(dp(30), dp(30), Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(3)
+                marginEnd = dp(3)
+            }
+        }
+
         // 底部中央浮動迷你按鈕膠囊（預設隱藏，輕點該格才浮出，3.8秒後自動消失）
         val slotActionBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -926,6 +939,7 @@ class StripchatMultiMonitorActivity : LocalizedActivity() {
         waitingOverlay.addView(tvWaitElapsed)
         waitingOverlay.addView(waitActionsRow)
         container.addView(waitingOverlay)
+        container.addView(btnBookmark)
 
         val cachedPan = slotPanPositionCache[target.username.lowercase(Locale.US)]
         val slot = MonitorSlot(
@@ -934,6 +948,7 @@ class StripchatMultiMonitorActivity : LocalizedActivity() {
             container = container,
             webView = webView,
             tvBadge = tvBadge,
+            btnBookmark = btnBookmark,
             slotActionBar = slotActionBar,
             btnMute = btnMute,
             btnRecord = btnRecord,
@@ -950,6 +965,10 @@ class StripchatMultiMonitorActivity : LocalizedActivity() {
             videoPosY = cachedPan?.second ?: 50f
         }
 
+        btnBookmark.setOnClickListener {
+            bookmarkSlot(slot)
+            scheduleAutoHideControls()
+        }
         btnMute.setOnClickListener {
             toggleSlotMute(slot)
             scheduleAutoHideControls()
@@ -1299,7 +1318,14 @@ class StripchatMultiMonitorActivity : LocalizedActivity() {
         activeSlotMenuIndex = slotIndex
         floatingTopBarContainer.visibility = View.VISIBLE
         slots.forEach { slot ->
-            slot.slotActionBar.visibility = if (slot.index == slotIndex) View.VISIBLE else View.GONE
+            val selected = slot.index == slotIndex
+            slot.slotActionBar.visibility = if (selected) View.VISIBLE else View.GONE
+            slot.btnBookmark.visibility = if (selected && stripchatBookmarkKey(slot.target.url) != null) {
+                updateSlotBookmarkButton(slot, isSlotBookmarked(slot))
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
         }
         scheduleAutoHideControls()
     }
@@ -1311,7 +1337,58 @@ class StripchatMultiMonitorActivity : LocalizedActivity() {
         floatingTopBarContainer.visibility = View.GONE
         slots.forEach { slot ->
             slot.slotActionBar.visibility = View.GONE
+            slot.btnBookmark.visibility = View.GONE
         }
+    }
+
+    private fun stripchatBookmarkKey(url: String): String? {
+        val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return null
+        val host = uri.host?.lowercase(Locale.US) ?: return null
+        if (host != "stripchat.com" && !host.endsWith(".stripchat.com")) return null
+        return uri.path.orEmpty().trim('/').takeIf { it.isNotEmpty() && '/' !in it }?.lowercase(Locale.US)
+    }
+
+    private fun isSlotBookmarked(slot: MonitorSlot): Boolean {
+        val key = stripchatBookmarkKey(slot.target.url) ?: return false
+        return favoritesManager.getFavorites().any { stripchatBookmarkKey(it.url) == key }
+    }
+
+    private fun updateSlotBookmarkButton(slot: MonitorSlot, bookmarked: Boolean) {
+        slot.btnBookmark.text = if (bookmarked) "♥" else "♡"
+        slot.btnBookmark.contentDescription = if (bookmarked) "主播已加入書籤" else "加入主播書籤"
+    }
+
+    private fun bookmarkSlot(slot: MonitorSlot) {
+        if (stripchatBookmarkKey(slot.target.url) == null) return
+        val alreadySaved = isSlotBookmarked(slot)
+        val added = !alreadySaved && favoritesManager.addFavorite(
+            title = slot.target.title.ifBlank { slot.target.username },
+            url = slot.target.url,
+        )
+        updateSlotBookmarkButton(slot, added || alreadySaved)
+        val message = when {
+            added -> "已將 ${slot.target.username} 加入書籤"
+            alreadySaved -> "${slot.target.username} 已在書籤中"
+            else -> "無法加入主播書籤"
+        }
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun recordSlotPlaybackIfStarted(slot: MonitorSlot, status: JSONObject, nonPublic: Boolean) {
+        if (slot.historyRecorded) return
+        val target = slot.target
+        val roomKey = stripchatBookmarkKey(target.url) ?: return
+        val time = status.optDouble("playbackTime", Double.NaN)
+        val playing = !nonPublic && !status.optBoolean("paused", true) &&
+            status.optInt("readyState", 0) >= 2 && slot.videoWidth > 0 && slot.videoHeight > 0 &&
+            time.isFinite() && stripchatBookmarkKey(status.optString("pageUrl")) == roomKey
+        val previousTime = slot.historySampleTime
+        slot.historySampleTime = time.takeIf { playing }
+        if (!playing || previousTime == null || time <= previousTime + 0.1) return
+
+        PlaybackHistoryRepository.record(this, target.url.substringBefore('?').substringBefore('#'),
+            target.title.ifBlank { target.username })
+        slot.historyRecorded = true
     }
 
     /**
@@ -1857,6 +1934,7 @@ class StripchatMultiMonitorActivity : LocalizedActivity() {
     }
 
     private fun resetSlotTelemetryState(slot: MonitorSlot) {
+        slot.historySampleTime = null
         slot.mseReady = false
         slot.videoWidth = 0
         slot.videoHeight = 0
@@ -2184,10 +2262,14 @@ class StripchatMultiMonitorActivity : LocalizedActivity() {
     private fun pollAllSlotTelemetry() {
         val now = System.currentTimeMillis()
         slots.forEach { slot ->
+            val target = slot.target
             maybePollSlotApi(slot, now)
             slot.webView.evaluateJavascript(
                 "(function(){return window.__javMonitorCtrl ? window.__javMonitorCtrl.tickAndReport() : null;})();"
             ) { raw ->
+                if (isFinishing || isDestroyed || slot !in slots || slot.target !== target) {
+                    return@evaluateJavascript
+                }
                 if (raw.isNullOrBlank() || raw == "null") return@evaluateJavascript
                 val parsed = runCatching {
                     val unquoted = if (raw.startsWith("\"") && raw.endsWith("\"")) {
@@ -2214,6 +2296,7 @@ class StripchatMultiMonitorActivity : LocalizedActivity() {
                     slot.videoWidth,
                     slot.videoHeight
                 )
+                recordSlotPlaybackIfStarted(slot, parsed, isNonPublic || isLowRes)
                 val callbackNow = System.currentTimeMillis()
 
                 if (slot.isRecording) {
@@ -2471,6 +2554,7 @@ class StripchatMultiMonitorActivity : LocalizedActivity() {
         }
 
         slot.target = newTarget
+        slot.historyRecorded = false
         slot.manualZoom = 0f
         slot.modelId = 0L
         val nextPan = slotPanPositionCache[newTarget.username.lowercase(Locale.US)]
@@ -4528,6 +4612,8 @@ class StripchatMultiMonitorActivity : LocalizedActivity() {
           videoHeight: v ? (v.videoHeight || 0) : 0,
           paused: v ? !!v.paused : true,
           readyState: v ? (v.readyState || 0) : 0,
+          playbackTime: v ? v.currentTime : null,
+          pageUrl: location.href,
           roomState: stateInfo.label,
           isNonPublic: !!stateInfo.isNonPublic,
           lastAppendAgeMs: appendAge,

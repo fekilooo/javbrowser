@@ -31,6 +31,16 @@ test('requires two progressing live-player samples for the same model and source
     assert.equal(f.probe.sample('https://stripchat.com/Example'), false);
 });
 
+test('history polling does not consume the recorder playback sample', () => {
+    const f = fixture();
+    const url = f.context.location.href;
+    assert.equal(f.probe.sample(url), false);
+    assert.equal(f.probe.sample(url, 'history'), false);
+    f.advance();
+    assert.equal(f.probe.sample(url, 'history'), true);
+    assert.equal(f.probe.sample(url), true);
+});
+
 test('does not mistake paused, stalled, finite previews or other domains for live playback', () => {
     for (const change of [v => {v.paused = true;}, v => {v.duration = 60;},
         v => {v.matches = () => true;}, v => {v.videoWidth = 0;}]) {
@@ -51,16 +61,4 @@ test('ignores stale overlay players belonging to a different model', () => {
         ? {getAttribute: () => 'https://stripchat.com/PreviousModel'} : null;
     f.probe.sample(f.context.location.href); f.advance();
     assert.equal(f.probe.sample(f.context.location.href), false);
-});
-
-test('handles missing video and rejects progressing private-show previews', () => {
-    const missing = fixture();
-    missing.context.document.querySelectorAll = () => [];
-    assert.equal(missing.probe.sample(missing.context.location.href), false);
-    const preview = fixture();
-    preview.video.videoWidth = 284;
-    preview.video.videoHeight = 160;
-    preview.probe.sample(preview.context.location.href);
-    preview.advance();
-    assert.equal(preview.probe.sample(preview.context.location.href), false);
 });

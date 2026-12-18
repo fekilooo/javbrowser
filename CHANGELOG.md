@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.7 - 2026-12-18
+
+- Use a single segment-download connection for JavRate to reduce rate-limit failures.
+- Automatically wait 30, 60, then 120 seconds between JavRate HTTP 429 retries, with up to five retries. Honor longer server-provided Retry-After values, including HTTP dates, and allow cancellation while waiting.
+- Preserve upstream HTTP 429 responses and Retry-After headers through the internal video proxy, including responses without an error body. Show a rate-limit message instead of a generic disconnected message.
+- Add a bookmark control for the selected Stripchat multi-view room and preserve existing bookmark details.
+- Record confirmed Stripchat playback from website pages and multi-view tiles in Home playback history, including rooms opened from the live board. Ignore paused or non-playing previews and avoid repeated entries during the same viewing session.
+
 ## 1.2.6 - 2026-12-16
 
 - Show all six to nine Stripchat rooms on one page in the main-and-secondary layout.

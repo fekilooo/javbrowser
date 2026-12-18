@@ -159,9 +159,7 @@ class VideoProxyServer(private val userAgent: String = USER_AGENT,
             )
 
             val inputStream: InputStream = if (responseCode >= 400) {
-                connection.errorStream ?: return newFixedLengthResponse(
-                    Response.Status.INTERNAL_ERROR, MIME_PLAINTEXT, "CDN error $responseCode"
-                )
+                connection.errorStream ?: ByteArrayInputStream(ByteArray(0))
             } else {
                 connection.inputStream
             }
@@ -172,7 +170,9 @@ class VideoProxyServer(private val userAgent: String = USER_AGENT,
                     status,
                     contentType.ifEmpty { MIME_PLAINTEXT },
                     inputStream
-                )
+                ).apply {
+                    connection.getHeaderField("Retry-After")?.let { addHeader("Retry-After", it) }
+                }
             }
 
             if (isRouStream) {
