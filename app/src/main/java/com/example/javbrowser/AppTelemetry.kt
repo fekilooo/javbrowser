@@ -6,7 +6,7 @@ import com.google.firebase.analytics.FirebaseAnalytics
 import com.google.firebase.crashlytics.FirebaseCrashlytics
 import java.io.IOException
 
-/** Closed event/parameter sets: webpage content and raw errors must never enter this API. */
+/** Basic analytics use closed identifiers. Detailed crash context requires separate consent. */
 object AppTelemetry {
     enum class Feature { BROWSER, PLAYER, DOWNLOADS, HISTORY, SEARCH, SETTINGS }
     enum class DownloadOutcome { STARTED, COMPLETED, CANCELED, FAILED }
@@ -14,8 +14,17 @@ object AppTelemetry {
 
     private var analytics: FirebaseAnalytics? = null
     private var crashlytics: FirebaseCrashlytics? = null
+    private var playerSite = TelemetrySite.OTHER
+
+    /** Separate feature keys prevent background downloads from replacing the browser's site. */
+    fun siteContext(feature: Feature, site: TelemetrySite) {
+        runCatching {
+            crashlytics?.setCustomKey("${feature.name.lowercase(java.util.Locale.ROOT)}_site", site.key)
+        }
+    }
 
     fun initialize(context: Context) {
+        LocalErrorDiagnostics.install(context)
         analytics = FirebaseAnalytics.getInstance(context).apply {
             setAnalyticsCollectionEnabled(true)
             setConsent(mapOf(
@@ -28,13 +37,15 @@ object AppTelemetry {
         crashlytics = FirebaseCrashlytics.getInstance().apply {
             setCrashlyticsCollectionEnabled(true)
             setCustomKey("distribution", "github_apk")
-            setCustomKey("telemetry_schema", 1)
+            setCustomKey("telemetry_schema", 3)
         }
+        if (!AutomaticDiagnosticReporting.enabled()) clearDetailedContext()
         // Firebase's crash handler is installed before Application.onCreate. Pass it a
         // sanitized copy; exception messages can otherwise contain media URLs or tokens.
         val firebaseHandler = Thread.getDefaultUncaughtExceptionHandler()
         if (firebaseHandler != null) {
             Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+                LocalErrorDiagnostics.fatal(error)
                 firebaseHandler.uncaughtException(thread, TelemetryErrors.sanitized(error))
             }
         }
@@ -44,7 +55,11 @@ object AppTelemetry {
         putString("feature", feature.name.lowercase(java.util.Locale.ROOT))
     })
 
-    fun playerAttempt(local: Boolean) = event("player_attempt", playbackParams(local))
+    fun playerAttempt(local: Boolean, site: TelemetrySite = TelemetrySite.OTHER) {
+        playerSite = if (local) TelemetrySite.LOCAL else site
+        siteContext(Feature.PLAYER, playerSite)
+        event("player_attempt", playbackParams(local))
+    }
 
     fun playerStarted(local: Boolean) = event("player_started", playbackParams(local))
 
@@ -55,22 +70,64 @@ object AppTelemetry {
             putLong("media_error_code", code.takeIf { it in 1..4 }?.toLong() ?: 0L)
         })
 
-    fun download(outcome: DownloadOutcome, error: Throwable? = null) {
+    fun download(outcome: DownloadOutcome, error: Throwable? = null, site: TelemetrySite = TelemetrySite.OTHER) {
         event("download_result", Bundle().apply {
             putString("outcome", outcome.name.lowercase(java.util.Locale.ROOT))
+            putString("site", site.key)
             if (error != null) putString("error_category", when (error) {
                 is SecurityException -> "permission"
                 is IOException -> "io"
                 else -> "other"
             })
         })
-        if (outcome == DownloadOutcome.FAILED && error != null) {
-            runCatching { crashlytics?.recordException(TelemetryErrors.sanitized(error)) }
+        if (outcome == DownloadOutcome.FAILED && error != null && !AutomaticDiagnosticReporting.enabled()) {
+            runCatching {
+                // This SDK has no per-event custom keys. Keep attribution in the exception
+                // itself so concurrent failures cannot overwrite each other's site.
+                crashlytics?.recordException(RuntimeException(
+                    "operation=download;site=${site.key}", TelemetryErrors.sanitized(error)))
+            }
         }
     }
 
     private fun playbackParams(local: Boolean) = Bundle().apply {
         putString("mode", if (local) "offline" else "online")
+        putString("site", playerSite.key)
+    }
+
+    internal fun clearDetailedContext() {
+        runCatching {
+            for (key in listOf("diagnostic_page_url", "diagnostic_title", "diagnostic_search", "diagnostic_context"))
+                crashlytics?.setCustomKey(key, "")
+        }
+    }
+
+    /** Caller serializes consent checks and report submission; never logs detailed context. */
+    internal fun reportAutomaticDiagnostic(report: org.json.JSONObject, fatal: Boolean, error: Throwable?) {
+        runCatching {
+            val sdk = crashlytics ?: return
+            attachDetailedContext(report)
+            // Fatal errors go through the existing crash handler with these keys attached.
+            // For nonfatal errors, embed the snapshot in the event itself. This preserves
+            // attribution when several concurrent downloads fail with different contexts.
+            if (!fatal) sdk.recordException(RuntimeException(
+                "Automatic diagnostic: " + report.toString().take(24000),
+                error?.let(TelemetryErrors::sanitized)))
+        }
+    }
+
+    internal fun attachDetailedContext(report: org.json.JSONObject): Boolean {
+        return runCatching {
+            val sdk = crashlytics ?: return false
+            sdk.setCustomKey("diagnostic_page_url", report.optString("page_url").take(1024))
+            sdk.setCustomKey("diagnostic_title", report.optString("title").take(512))
+            sdk.setCustomKey("diagnostic_search", report.optString("search").take(256))
+            val status = org.json.JSONObject(report.toString()).apply {
+                remove("page_url"); remove("title"); remove("search"); remove("stack")
+            }
+            sdk.setCustomKey("diagnostic_context", status.toString().take(1024))
+            true
+        }.getOrDefault(false)
     }
 
     private fun event(name: String, params: Bundle) {

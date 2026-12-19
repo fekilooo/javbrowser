@@ -60,9 +60,30 @@ class SettingsActivity : LocalizedActivity() {
             window.setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE, android.view.WindowManager.LayoutParams.FLAG_SECURE)
         }
         setContentView(R.layout.activity_settings)
+        val autoDiagnostics = findViewById<SwitchCompat>(R.id.switch_auto_error_diagnostics)
+        autoDiagnostics.text = t("自動回報詳細錯誤診斷", "Automatic detailed error reports")
+        var updatingDiagnostics = false
+        fun refreshDiagnostics() {
+            updatingDiagnostics = true
+            autoDiagnostics.isChecked = AutomaticDiagnosticReporting.enabled()
+            updatingDiagnostics = false
+        }
+        refreshDiagnostics()
+        autoDiagnostics.setOnCheckedChangeListener { _, enabled ->
+            if (!updatingDiagnostics) {
+                if (enabled) {
+                    refreshDiagnostics()
+                    AutomaticDiagnosticReporting.requestConsent(this) { refreshDiagnostics() }
+                } else AutomaticDiagnosticReporting.decide(false)
+            }
+        }
+        findViewById<Button>(R.id.btn_error_diagnostics).apply {
+            text = t("錯誤診斷記錄", "Error diagnostics")
+            setOnClickListener { DiagnosticReportsUi.show(this@SettingsActivity) }
+        }
         findViewById<android.widget.TextView>(R.id.tv_telemetry_notice).text = t(
-            "使用統計與閃退回報已啟用。此版本使用 Firebase 收集啟動、功能使用、播放與下載結果、裝置資訊及錯誤診斷；不傳送瀏覽網址、搜尋詞、影片名稱或播放紀錄。",
-            "Usage analytics and crash reporting are enabled. This build uses Firebase to collect launches, feature usage, playback and download results, device information, and error diagnostics. Browsing URLs, search terms, video titles, and playback history are not sent."
+            "使用統計與基本閃退回報已啟用。首次同意詳細診斷後，錯誤時會自動向 Firebase 回報頁面網址、片名／標題、搜尋字、操作、錯誤堆疊及網路／裝置狀態，不必逐筆手動傳送。可隨時關閉詳細回報，本機保留最近 20 筆記錄。密碼、Cookie 及已辨識的授權參數會排除。",
+            "Basic analytics and crash reports are enabled. After one-time consent, errors automatically report the page URL, title, search, operation, stack trace and network/device state to Firebase. No per-report action is needed. Detailed reporting can be disabled; the latest 20 local reports remain available. Passwords, cookies and recognized authorization parameters are excluded."
         )
         findViewById<Button>(R.id.btn_playback_history).apply {
             text = t("播放紀錄", "Playback history")

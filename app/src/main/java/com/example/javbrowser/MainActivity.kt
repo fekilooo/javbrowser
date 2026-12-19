@@ -296,6 +296,9 @@ class MainActivity : LocalizedActivity() {
     private var loadStartTime: Long = 0
     private var timeoutHandler: android.os.Handler? = null
     private var timeoutRunnable: Runnable? = null
+    private var timeoutGeneration = 0L
+    private var loadTimeoutDialog: LifecycleDialog? = null
+    private val webConsoleDiagnostics = WebConsoleDiagnostics()
     private val TIMEOUT_DURATION = 30000L // 30 seconds
     private var backPressedTime: Long = 0
     // 儲存每個 URL 對應的滾動位置，格式為 url -> Pair(scrollX, scrollY)
@@ -487,6 +490,9 @@ class MainActivity : LocalizedActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (::webView.isInitialized) AppTelemetry.siteContext(AppTelemetry.Feature.BROWSER, TelemetrySite.fromUrl(webView.url))
+        if (::webView.isInitialized) LocalErrorDiagnostics.page(webView.url, webView.title.orEmpty())
+        if (::progressBar.isInitialized && progressBar.visibility == View.VISIBLE) startLoadTimeout()
         stripchatHistoryActive = true
         stripchatHistoryHandler.postDelayed(stripchatHistoryPoll, 1700L)
         (getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
@@ -571,6 +577,7 @@ class MainActivity : LocalizedActivity() {
     }
 
     override fun onPause() {
+        cancelLoadTimeout()
         stripchatHistoryActive = false
         stripchatHistoryHandler.removeCallbacks(stripchatHistoryPoll)
         super.onPause()
@@ -2284,6 +2291,8 @@ class MainActivity : LocalizedActivity() {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 super.onPageStarted(view, url, favicon)
+                LocalErrorDiagnostics.page(url)
+                AppTelemetry.siteContext(AppTelemetry.Feature.BROWSER, TelemetrySite.fromUrl(url))
                 cancelPendingFileChooser()
                 supjavSelectionGeneration++
                 supjavMediaResolver.close()
@@ -2381,6 +2390,7 @@ class MainActivity : LocalizedActivity() {
 
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                 super.doUpdateVisitedHistory(view, url, isReload)
+                LocalErrorDiagnostics.page(url, view?.title.orEmpty())
                 updateStripchatHistoryRoom(stripchatModelKey(url.orEmpty()))
                 // 頁面歷史更新時（包含 goBack），重設恢復目標 URL
                 // pendingScrollRestoreUrl 在 onBackPressed 中已設定好，這裡不需要額外處理
@@ -2402,6 +2412,7 @@ class MainActivity : LocalizedActivity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                LocalErrorDiagnostics.title(url, view?.title)
                 if (url != null && AdditionalSiteMedia.isPage(url)) {
                     view?.evaluateJavascript("""
                         (function() {
@@ -2986,15 +2997,18 @@ class MainActivity : LocalizedActivity() {
 
 
             override fun onConsoleMessage(consoleMessage: android.webkit.ConsoleMessage?): Boolean {
-                consoleMessage?.let {
-                    if (it.message().contains("STRIPCHAT_HLS", ignoreCase = true)) {
-                        android.util.Log.d(
-                            "STRIPCHAT_HLS",
-                            "console ${it.messageLevel()} ${it.sourceId()}:${it.lineNumber()} ${it.message()}"
-                        )
-                    }
+                if (consoleMessage != null) {
+                    webConsoleDiagnostics.sample(android.os.SystemClock.elapsedRealtime()) {
+                        consoleMessage.message()
+                    }?.let { android.util.Log.d("STRIPCHAT_HLS", it) }
                 }
-                return super.onConsoleMessage(consoleMessage)
+                // Consume discarded messages as well; do not forward oversized logs.
+                return true
+            }
+
+            override fun onReceivedTitle(view: WebView?, title: String?) {
+                super.onReceivedTitle(view, title)
+                LocalErrorDiagnostics.title(view?.url, title)
             }
 
             // 全螢幕：影片播放器按放大時呼叫
@@ -8475,6 +8489,7 @@ class MainActivity : LocalizedActivity() {
     private fun startLoadTimeout() {
         // Cancel any existing timeout
         cancelLoadTimeout()
+        val generation = timeoutGeneration
         
         // Initialize handler if needed
         if (timeoutHandler == null) {
@@ -8483,12 +8498,14 @@ class MainActivity : LocalizedActivity() {
         
         // Create and schedule timeout runnable
         timeoutRunnable = Runnable {
+            if (generation != timeoutGeneration || !LifecycleDialog.canShow(this)) return@Runnable
+            LocalErrorDiagnostics.record("page_load_timeout")
             android.util.Log.w("JAVBrowser", "[TIMEOUT] Page load timeout after ${TIMEOUT_DURATION}ms")
             
             runOnUiThread {
                 progressBar.visibility = View.GONE
                 
-                androidx.appcompat.app.AlertDialog.Builder(this)
+                val dialog = androidx.appcompat.app.AlertDialog.Builder(this)
                     .setTitle("Connection Timeout")
                     .setMessage("Page load took too long.\n\nSuggestions:\n• Check your internet connection\n• Switch between WiFi/4G\n• Tap Retry")
                     .setPositiveButton("Retry") { _, _ ->
@@ -8498,7 +8515,10 @@ class MainActivity : LocalizedActivity() {
                         loadLandingPage()
                     }
                     .setNeutralButton("Cancel", null)
-                    .show()
+                    .create()
+                val session = LifecycleDialog(this, dialog)
+                loadTimeoutDialog = session
+                session.show()
             }
         }
         
@@ -8506,6 +8526,9 @@ class MainActivity : LocalizedActivity() {
     }
     
     private fun cancelLoadTimeout() {
+        timeoutGeneration++
+        loadTimeoutDialog?.close(false)
+        loadTimeoutDialog = null
         timeoutRunnable?.let {
             timeoutHandler?.removeCallbacks(it)
             timeoutRunnable = null

@@ -8,7 +8,13 @@
 
 JAV Browser combines a site-aware WebView browser with stream detection, an internal fullscreen player, external-player handoff, direct MP4/HLS downloads, a searchable bookmark library, local-video management, and cloud-updatable ad-filter rules.
 
-## Version 1.2.7
+## Version 1.2.8
+
+- Download Byte-Range HLS streams, including supported PigAV videos that previously failed before download progress started.
+- Prevent expired dialog callbacks from crashing the app and limit WebView console processing on the main thread.
+- Automatically report detailed error context to Firebase after one-time explicit consent, with a Settings control and a local diagnostic history. Basic Analytics and Crashlytics remain enabled. See [Telemetry](docs/telemetry.md) for the collected fields and privacy controls.
+
+### Version 1.2.7 improvements
 
 JavRate downloads use a single connection and automatically wait longer after HTTP 429 rate limits, honoring the server's Retry-After header. Stripchat multi-view adds bookmarking for the selected room, and confirmed playback from website pages and multi-view tiles appears in playback history.
 
@@ -201,7 +207,7 @@ The app records only the selected video references. Background execution and lon
 - Local storage for bookmarks, download records, settings, tags, and notes.
 - Traditional Chinese and English interface text based on the device language.
 
-This build includes Firebase Analytics and Crashlytics, enabled automatically at startup with no in-app opt-out. They report app engagement, feature counts, playback/download results, and crash diagnostics. Custom events exclude browsing URLs, search terms, video titles, actress names, playback history, cookies, and tokens. Advertising ID collection and advertising consent are disabled. See [Telemetry](docs/telemetry.md) for setup, event definitions, and measurement limits.
+Firebase Analytics and basic Crashlytics reporting start automatically. Basic events use fixed feature/site identifiers and bounded status codes. Detailed error reporting requires one-time explicit consent: subsequent errors can automatically include page URLs, titles, search text, stack traces and runtime context. It can be disabled in Settings, where the latest 20 local snapshots can also be reviewed. Cookies, passwords and recognized authorization parameters are excluded. Advertising ID collection and advertising consent are disabled. See [Telemetry](docs/telemetry.md) for setup, collected fields and measurement limits.
 
 ## Website Support
 

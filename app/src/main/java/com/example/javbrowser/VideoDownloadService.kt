@@ -128,6 +128,9 @@ class VideoDownloadService : Service() {
         } else null
 
         val task = DownloadTask(downloadId, nextNotificationId.getAndIncrement())
+        task.telemetrySite = TelemetrySite.fromUrl(referer.takeIf { it.isNotBlank() } ?: cookieSourceUrl)
+        task.diagnosticPage = referer
+        task.diagnosticTitle = requestedName
         val accepted = synchronized(foregroundLock) {
             if (activeTasks.putIfAbsent(downloadId, task) != null) {
                 false
@@ -146,7 +149,7 @@ class VideoDownloadService : Service() {
         if (!accepted) {
             return START_NOT_STICKY
         }
-        if (repairRecord == null) AppTelemetry.download(AppTelemetry.DownloadOutcome.STARTED)
+        if (repairRecord == null) AppTelemetry.download(AppTelemetry.DownloadOutcome.STARTED, site = task.telemetrySite)
         task.javrateLease.set(JavratePlaybackLease.acquire(intent.getStringExtra(EXTRA_JAVRATE_LEASE)))
         task.subtitleSources = intent.getStringExtra(EXTRA_SUBTITLE_SOURCES)
             ?: DownloadRepository.list(this).firstOrNull { it.id == downloadId }?.subtitleSources ?: "[]"
@@ -364,9 +367,9 @@ class VideoDownloadService : Service() {
                 currentDownloadTask().notificationId,
                 buildResultNotification("$completionMessage：${finalTarget.fileName}", finalUri)
             )
-            AppTelemetry.download(AppTelemetry.DownloadOutcome.COMPLETED)
+            AppTelemetry.download(AppTelemetry.DownloadOutcome.COMPLETED, site = currentDownloadTask().telemetrySite)
         } catch (e: DownloadCanceledException) {
-            AppTelemetry.download(AppTelemetry.DownloadOutcome.CANCELED)
+            AppTelemetry.download(AppTelemetry.DownloadOutcome.CANCELED, site = currentDownloadTask().telemetrySite)
             target?.finish(false)
             DownloadRepository.update(this, downloadId) {
                 it.copy(
@@ -382,7 +385,10 @@ class VideoDownloadService : Service() {
                 buildResultNotification("下載已取消", null)
             )
         } catch (e: Exception) {
-            AppTelemetry.download(AppTelemetry.DownloadOutcome.FAILED, e)
+            LocalErrorDiagnostics.record("download_failed", e, currentDownloadTask().diagnosticPage,
+                currentDownloadTask().diagnosticTitle, currentDownloadTask().progress.get(),
+                (e as? DownloadHttpException)?.status)
+            AppTelemetry.download(AppTelemetry.DownloadOutcome.FAILED, e, currentDownloadTask().telemetrySite)
             target?.finish(false)
             val message = e.message?.take(120) ?: "未知錯誤"
             DownloadRepository.update(this, downloadId) {
@@ -439,14 +445,20 @@ class VideoDownloadService : Service() {
     private fun parseMediaPlaylist(baseUrl: String, playlist: String): List<HlsPart> {
         if (!playlist.contains("#EXTM3U")) throw IOException("回應不是 HLS 清單")
         if (!playlist.contains("#EXT-X-ENDLIST")) throw IOException("目前不支援直播下載")
-        if (playlist.contains("#EXT-X-BYTERANGE")) throw IOException("目前不支援 Byte-Range HLS")
 
         val parts = mutableListOf<HlsPart>()
         var currentKey: HlsKey? = null
+        var pendingRange: String? = null
+        var previousMedia: Pair<String, HlsByteRange>? = null
+        var previousMap: Pair<String, HlsByteRange>? = null
         var sequence = Regex("#EXT-X-MEDIA-SEQUENCE:(\\d+)", RegexOption.IGNORE_CASE)
             .find(playlist)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
         playlist.lineSequence().map { it.trim() }.forEach { line ->
             when {
+                line.startsWith("#EXT-X-BYTERANGE:", true) -> {
+                    if (pendingRange != null) throw IOException("HLS 範圍缺少影片網址")
+                    pendingRange = line.substringAfter(':')
+                }
                 line.startsWith("#EXT-X-KEY", true) -> {
                     val method = Regex("METHOD=([^,]+)", RegexOption.IGNORE_CASE)
                         .find(line)?.groupValues?.get(1)?.trim()?.uppercase(Locale.US)
@@ -469,14 +481,29 @@ class VideoDownloadService : Service() {
                     if (currentKey != null && currentKey?.ivHex == null) {
                         throw IOException("加密初始化片段缺少 IV")
                     }
-                    parts.add(HlsPart(resolveUrl(baseUrl, uri), true, currentKey, sequence))
+                    val url = resolveUrl(baseUrl, uri)
+                    val range = Regex("BYTERANGE=\"([^\"]+)\"", RegexOption.IGNORE_CASE)
+                        .find(line)?.groupValues?.get(1)?.let {
+                            HlsByteRange.parse(it, previousMap?.takeIf { p -> p.first == url }
+                                ?.second?.let { r -> r.offset + r.length } ?: 0L)
+                        }
+                    previousMap = range?.let { url to it }
+                    parts.add(HlsPart(url, true, currentKey, sequence, range))
                 }
                 line.isNotEmpty() && !line.startsWith("#") -> {
-                    parts.add(HlsPart(resolveUrl(baseUrl, line), false, currentKey, sequence))
+                    val url = resolveUrl(baseUrl, line)
+                    val range = pendingRange?.let {
+                        HlsByteRange.parse(it, previousMedia?.takeIf { p -> p.first == url }
+                            ?.second?.let { r -> r.offset + r.length })
+                    }
+                    parts.add(HlsPart(url, false, currentKey, sequence, range))
+                    previousMedia = range?.let { url to it }
+                    pendingRange = null
                     sequence++
                 }
             }
         }
+        if (pendingRange != null) throw IOException("HLS 範圍缺少影片網址")
         if (parts.none { !it.isInit }) throw IOException("HLS 清單沒有影片分段")
         return parts
     }
@@ -552,7 +579,7 @@ class VideoDownloadService : Service() {
                     try {
                         checkCanceled()
                         val part = parts[index]
-                        val downloaded = fetchBytesWithRetry(part.url, referer, cookies, cookieSourceUrl)
+                        val downloaded = fetchBytesWithRetry(part.url, referer, cookies, cookieSourceUrl, part.range)
                         val bytes = decryptHlsPart(downloaded, part, referer, cookies, cookieSourceUrl)
                         val partFile = hlsPartFile(partsDirectory, index)
                         val tempFile = File(partsDirectory, ".${index}-${task.notificationId}.tmp")
@@ -606,7 +633,7 @@ class VideoDownloadService : Service() {
             val partFile = hlsPartFile(partsDirectory, index)
             if (partFile.length() > 0L) return@forEachIndexed
 
-            val downloaded = fetchBytesWithRetry(part.url, referer, cookies, cookieSourceUrl)
+            val downloaded = fetchBytesWithRetry(part.url, referer, cookies, cookieSourceUrl, part.range)
             val bytes = decryptHlsPart(downloaded, part, referer, cookies, cookieSourceUrl)
             val tempFile = File(partsDirectory, ".${index}-${task.notificationId}-sequential.tmp")
             tempFile.outputStream().buffered().use { it.write(bytes) }
@@ -661,7 +688,7 @@ class VideoDownloadService : Service() {
         output.buffered().use { target ->
             parts.forEachIndexed { index, part ->
                 checkCanceled()
-                val downloaded = fetchBytesWithRetry(part.url, referer, cookies, cookieSourceUrl)
+                val downloaded = fetchBytesWithRetry(part.url, referer, cookies, cookieSourceUrl, part.range)
                 val bytes = decryptHlsPart(downloaded, part, referer, cookies, cookieSourceUrl)
                 target.write(bytes)
                 networkBytes += downloaded.size
@@ -1138,7 +1165,8 @@ class VideoDownloadService : Service() {
         url: String,
         referer: String,
         cookies: String,
-        cookieSourceUrl: String
+        cookieSourceUrl: String,
+        range: HlsByteRange? = null
     ): ByteArray {
         var lastError: Exception? = null
         val javrate = isJavrateDownload(url, referer, cookieSourceUrl)
@@ -1147,11 +1175,11 @@ class VideoDownloadService : Service() {
             checkCanceled()
             try {
                 if (isSurritUrl(url)) {
-                    return fetchSurritBytes(url, referer, cookies, cookieSourceUrl)
+                    return fetchSurritBytes(url, referer, cookies, cookieSourceUrl, range)
                 }
-                val connection = openConnection(url, referer, cookies, cookieSourceUrl)
+                val connection = openConnection(url, referer, cookies, cookieSourceUrl, range)
                 return try {
-                    connection.inputStream.use { it.readBytes() }
+                    connection.inputStream.use { if (range != null) range.read(it) else it.readBytes() }
                 } finally {
                     closeConnection(connection)
                 }
@@ -1195,7 +1223,8 @@ class VideoDownloadService : Service() {
         url: String,
         referer: String,
         cookies: String,
-        cookieSourceUrl: String
+        cookieSourceUrl: String,
+        range: HlsByteRange? = null
     ): ByteArray {
         val requestCookies = cookiesForRequest(url, cookies, cookieSourceUrl)
         val request = Request.Builder()
@@ -1204,6 +1233,7 @@ class VideoDownloadService : Service() {
             .header("Accept", "*/*")
             .header("Accept-Encoding", "identity")
             .apply {
+                range?.let { header("Range", it.header) }
                 if (referer.isNotBlank()) {
                     header("Referer", referer)
                     originFor(referer)?.let { header("Origin", it) }
@@ -1230,7 +1260,8 @@ class VideoDownloadService : Service() {
                     val snippet = body.string().replace(Regex("\\s+"), " ").trim().take(100)
                     throw IOException("HTTP ${response.code} $snippet")
                 }
-                return body.bytes()
+                range?.validateResponse(response.code, response.header("Content-Range"))
+                return if (range != null) body.byteStream().use { range.read(it) } else body.bytes()
             }
         } finally {
             task.activeCalls.remove(call)
@@ -1241,7 +1272,8 @@ class VideoDownloadService : Service() {
         url: String,
         referer: String,
         cookies: String,
-        cookieSourceUrl: String
+        cookieSourceUrl: String,
+        range: HlsByteRange? = null
     ): HttpURLConnection {
         val requestOrigin = originFor(referer)
         val requestLabel = redactUrlForLog(url)
@@ -1259,6 +1291,7 @@ class VideoDownloadService : Service() {
             setRequestProperty("User-Agent", USER_AGENT)
             setRequestProperty("Accept", "*/*")
             setRequestProperty("Accept-Encoding", "identity")
+            range?.let { setRequestProperty("Range", it.header) }
             if (referer.isNotBlank()) {
                 setRequestProperty("Referer", referer)
                 requestOrigin?.let { setRequestProperty("Origin", it) }
@@ -1284,6 +1317,10 @@ class VideoDownloadService : Service() {
             throw DownloadHttpException(responseCode, retryAfter,
                 if (responseCode == 429) "HTTP 429 網站限制請求頻率，請稍後重試"
                 else "HTTP $responseCode ${snippet.replace(Regex("\\s+"), " ").trim()}")
+        }
+        if (range != null) {
+            try { range.validateResponse(responseCode, connection.getHeaderField("Content-Range")) }
+            catch (e: Exception) { closeConnection(connection); throw e }
         }
         return connection
     }
@@ -1347,7 +1384,8 @@ class VideoDownloadService : Service() {
         val root = File(cacheDir, "hls_download_parts").apply { mkdirs() }
         val directory = File(root, sha256(sourceUrl).take(24))
         val fingerprint = sha256(parts.joinToString("\n") { part ->
-            "${part.url}|${part.isInit}|${part.key?.url}|${part.key?.ivHex}|${part.sequence}"
+            "${part.url}|${part.isInit}|${part.key?.url}|${part.key?.ivHex}|${part.sequence}" +
+                (part.range?.let { "|$it" } ?: "")
         })
         val marker = File(directory, "playlist.sha256")
         val storedFingerprint = runCatching {
@@ -1645,13 +1683,17 @@ class VideoDownloadService : Service() {
         val url: String,
         val isInit: Boolean,
         val key: HlsKey?,
-        val sequence: Long
+        val sequence: Long,
+        val range: HlsByteRange? = null
     )
     private data class DownloadResult(val uri: Uri, val remuxTsToMp4: Boolean)
     private data class HlsPartDownloadResult(val bytes: Long)
     private data class DownloadTask(
         val downloadId: String,
         val notificationId: Int,
+        var telemetrySite: TelemetrySite = TelemetrySite.OTHER,
+        var diagnosticPage: String = "",
+        var diagnosticTitle: String = "",
         var subtitleSources: String = "[]",
         var subtitleError: String? = null,
         val javrateLease: java.util.concurrent.atomic.AtomicReference<JavratePlaybackLease?> = java.util.concurrent.atomic.AtomicReference(null),

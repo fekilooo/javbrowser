@@ -344,6 +344,7 @@ class VideoProxyServer(private val userAgent: String = USER_AGENT,
      */
     private fun rewriteM3u8(content: String, baseUrl: String, referer: String, cookies: String): String {
         val lines = content.lines()
+        val localUrls = mutableMapOf<String, String>()
         val result = StringBuilder()
         val isStripchatPlaylist = baseUrl.contains("doppiocdn", ignoreCase = true) ||
             referer.contains("stripchat", ignoreCase = true)
@@ -359,7 +360,7 @@ class VideoProxyServer(private val userAgent: String = USER_AGENT,
                     (isStripchatPlaylist &&
                         trimmed.startsWith("#EXT-X-") &&
                         trimmed.contains("URI=\"")) -> {
-                    result.appendLine(rewriteTagUri(trimmed, baseUrl, referer, cookies))
+                    result.appendLine(rewriteTagUri(trimmed, baseUrl, referer, cookies, localUrls))
                 }
 
                 // 一般 # 開頭的 tag，直接保留
@@ -368,7 +369,7 @@ class VideoProxyServer(private val userAgent: String = USER_AGENT,
                 // URL 行（相對或絕對），換成 proxy URL
                 else -> {
                     val absoluteUrl = resolveUrl(baseUrl, trimmed)
-                    result.appendLine(buildProxyUrl(absoluteUrl, referer, cookies))
+                    result.appendLine(localUrls.getOrPut(absoluteUrl) { buildProxyUrl(absoluteUrl, referer, cookies) })
                 }
             }
         }
@@ -377,11 +378,12 @@ class VideoProxyServer(private val userAgent: String = USER_AGENT,
     }
 
     // 把 #EXT-X-KEY URI="xxx" 裡的 URI 換成 proxy URL
-    private fun rewriteTagUri(tag: String, baseUrl: String, referer: String, cookies: String): String {
+    private fun rewriteTagUri(tag: String, baseUrl: String, referer: String, cookies: String,
+        localUrls: MutableMap<String, String>): String {
         return tag.replace(Regex("""URI="([^"]+)"""")) { matchResult ->
             val originalUri = matchResult.groupValues[1]
             val absoluteUri = resolveUrl(baseUrl, originalUri)
-            val proxyUri = buildProxyUrl(absoluteUri, referer, cookies)
+            val proxyUri = localUrls.getOrPut(absoluteUri) { buildProxyUrl(absoluteUri, referer, cookies) }
             """URI="$proxyUri""""
         }
     }

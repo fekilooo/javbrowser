@@ -107,13 +107,22 @@ class FullscreenInternalPlayerActivity : LocalizedActivity() {
     }
 
     private fun beginPlaybackTelemetry() {
+        LocalErrorDiagnostics.page(intent.getStringExtra(EXTRA_PAGE_URL)
+            ?.takeIf { it.isNotBlank() } ?: intent.getStringExtra(EXTRA_REFERER),
+            intent.getStringExtra(EXTRA_DOWNLOAD_NAME).orEmpty(), "playback")
         telemetryStarted.set(false)
         telemetryFailed.set(false)
-        AppTelemetry.playerAttempt(telemetryLocal)
+        val site = TelemetrySite.fromUrl(intent.getStringExtra(EXTRA_PAGE_URL)
+            ?.takeIf { it.isNotBlank() } ?: intent.getStringExtra(EXTRA_REFERER))
+        AppTelemetry.playerAttempt(telemetryLocal, site)
     }
 
     private fun reportPlaybackFailure(phase: AppTelemetry.PlaybackPhase, code: Int = 0) {
         if (telemetryFailed.compareAndSet(false, true)) {
+            LocalErrorDiagnostics.record("player_${phase.name.lowercase(java.util.Locale.ROOT)}_error",
+                page = intent.getStringExtra(EXTRA_PAGE_URL)?.takeIf { it.isNotBlank() }
+                    ?: intent.getStringExtra(EXTRA_REFERER),
+                title = intent.getStringExtra(EXTRA_DOWNLOAD_NAME), errorCode = code)
             AppTelemetry.playerFailed(telemetryLocal, phase, code)
         }
     }

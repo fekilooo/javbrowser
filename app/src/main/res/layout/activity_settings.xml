@@ -981,9 +981,25 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="14dp"
-                android:text="使用統計與閃退回報已啟用。此版本使用 Firebase 收集啟動、功能使用、播放與下載結果、裝置資訊及錯誤診斷；不傳送瀏覽網址、搜尋詞、影片名稱或播放紀錄。"
+                android:text="使用統計與基本閃退回報已啟用。首次同意詳細診斷後，錯誤時會自動向 Firebase 回報網址、片名、搜尋字與當下狀況，不必逐筆手動傳送。"
                 android:textColor="#B095A2"
                 android:textSize="12sp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_error_diagnostics"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="錯誤診斷記錄"
+                android:layout_marginBottom="14dp"
+                app:cornerRadius="12dp" />
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/switch_auto_error_diagnostics"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="自動回報詳細錯誤診斷"
+                android:textColor="#FFF5F8"
+                android:layout_marginBottom="14dp" />
 
             <include layout="@layout/include_footer" />
 

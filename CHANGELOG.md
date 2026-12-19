@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.2.8 - 2026-12-19
+
+### Download compatibility
+
+- Support Byte-Range HLS downloads, including initialization-map ranges and implicit offsets for consecutive segments in the same file. This addresses PigAV downloads previously rejected as unsupported before downloading any segments.
+- Validate partial HTTP responses and exact segment lengths. Include byte ranges in resume-cache fingerprints and preserve repeated resource identities when rewriting playlists through the internal proxy.
+
+### Stability
+
+- Guard page-load timeout and JavHD verification dialogs against inactive or destroyed activities. Cancel stale timeout callbacks and make dialog/WebView cleanup run only once.
+- Replace unrestricted WebView console-message searches with bounded prefix checks, sampling and truncated diagnostic logs to reduce main-thread stalls.
+
+### Error diagnostics
+
+- Keep Firebase Analytics and basic Crashlytics reporting enabled. Include fixed site identifiers with supported feature and failure reports.
+- After one-time explicit consent, automatically attach page URLs, video/page titles, search text, operations, stack traces, and available network/device/download state to Firebase error reports. No per-error submission is required. Detailed reporting can be disabled in Settings.
+- Exclude cookies, passwords and recognized authorization URL parameters. Do not backfill local reports captured before consent or submit queued reports from a revoked consent period.
+- Retain the latest 20 detailed error snapshots on the device for review in Settings. Capture prolonged foreground main-thread stalls to help diagnose unresponsive sessions; these snapshots do not by themselves establish an Android ANR.
+
 ## 1.2.7 - 2026-12-18
 
 - Use a single segment-download connection for JavRate to reduce rate-limit failures.

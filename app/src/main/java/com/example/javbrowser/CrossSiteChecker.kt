@@ -691,6 +691,9 @@ object CrossSiteChecker {
     private fun showJavHDCFWarmup(context: Context, onComplete: () -> Unit) {
         val activity = context as? android.app.Activity ?: run { onComplete(); return }
         activity.runOnUiThread {
+            if (!LifecycleDialog.canShow(activity)) return@runOnUiThread
+            AppTelemetry.siteContext(AppTelemetry.Feature.SEARCH, TelemetrySite.JAVHD)
+            val restoreDiagnostics = LocalErrorDiagnostics.temporaryPage("https://www.javhdporn.net/", "JavHD", "verification")
             val webView = WebView(activity)
             webView.settings.apply {
                 javaScriptEnabled = true
@@ -700,39 +703,42 @@ object CrossSiteChecker {
             }
             android.webkit.CookieManager.getInstance().setAcceptCookie(true)
 
+            lateinit var session: LifecycleDialog
             val dialog = android.app.AlertDialog.Builder(activity)
                 .setTitle("JavHD 驗證 - 通過後自動繼續")
                 .setView(webView)
-                .setNegativeButton("略過") { d, _ ->
-                    webView.destroy()
-                    d.dismiss()
-                    onComplete()
-                }
+                .setNegativeButton("略過") { _, _ -> session.close() }
                 .setCancelable(false)
                 .create()
 
+            session = LifecycleDialog(activity, dialog, dispose = {
+                restoreDiagnostics()
+                webView.webViewClient = WebViewClient()
+                webView.stopLoading()
+                (webView.parent as? android.view.ViewGroup)?.removeView(webView)
+                webView.destroy()
+            }, complete = onComplete)
+
             webView.webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) {
+                    if (session.isClosed || !LifecycleDialog.canShow(activity)) return
                     view?.evaluateJavascript("document.title") { raw ->
-                        val title = raw?.trim()?.removeSurrounding("\"") ?: ""
+                        if (session.isClosed || !LifecycleDialog.canShow(activity)) return@evaluateJavascript
+                        val title = raw?.take(512)?.trim()?.removeSurrounding("\"") ?: ""
                         val isCF = title.contains("請稍候", ignoreCase = true) ||
                                    title.contains("just a moment", ignoreCase = true) ||
                                    title.contains("checking", ignoreCase = true)
                         if (!isCF) {
-                            android.util.Log.d("CrossSiteChecker", "JavHD CF warmup passed, title='$title'")
+                            android.util.Log.d("CrossSiteChecker", "JavHD CF warmup passed")
                             // CF 通過，儲存 cookie 後關閉對話框
                             android.webkit.CookieManager.getInstance().flush()
-                            activity.runOnUiThread {
-                                webView.destroy()
-                                dialog.dismiss()
-                                onComplete()
-                            }
+                            session.close()
                         }
                     }
                 }
             }
 
-            dialog.show()
+            if (!session.show()) return@runOnUiThread
             dialog.window?.setLayout(
                 (activity.resources.displayMetrics.widthPixels * 0.9).toInt(),
                 (activity.resources.displayMetrics.heightPixels * 0.7).toInt()

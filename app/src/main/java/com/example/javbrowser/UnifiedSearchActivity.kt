@@ -245,6 +245,7 @@ class UnifiedSearchActivity : LocalizedActivity(), SearchSnapshotListener {
         }
         savedReadSerial++
         val raw = queryEdit.text.toString().trim()
+        LocalErrorDiagnostics.search(raw)
         if (raw.isBlank()) {
             Toast.makeText(this, tr("請輸入番號或關鍵字", "Enter a code or keyword"), Toast.LENGTH_SHORT).show()
             return
