@@ -8,7 +8,11 @@
 
 JAV Browser combines a site-aware WebView browser with stream detection, an internal fullscreen player, external-player handoff, direct MP4/HLS downloads, a searchable bookmark library, local-video management, and cloud-updatable ad-filter rules.
 
-## Version 1.2.8
+## Version 1.2.9
+
+Maintenance release with the download compatibility, stability and Firebase diagnostic improvements from 1.2.8.
+
+### Version 1.2.8 improvements
 
 - Download Byte-Range HLS streams, including supported PigAV videos that previously failed before download progress started.
 - Prevent expired dialog callbacks from crashing the app and limit WebView console processing on the main thread.

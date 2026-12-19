@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.9 - 2026-12-19
+
+- Maintenance release. Includes the download compatibility, stability and Firebase diagnostic improvements introduced in 1.2.8.
+
 ## 1.2.8 - 2026-12-19
 
 ### Download compatibility

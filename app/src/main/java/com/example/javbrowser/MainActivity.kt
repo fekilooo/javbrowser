@@ -7574,7 +7574,7 @@ class MainActivity : LocalizedActivity() {
                         font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
                         min-height: 100vh;
                         margin: 0;
-                        padding: 14px 14px 18px;
+                        padding: 14px 14px calc(28px + env(safe-area-inset-bottom, 0px));
                     }
                     .page {
                         width: 100%;
