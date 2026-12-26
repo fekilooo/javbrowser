@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.10 - 2026-12-26
+
+- Repair the MGS monthly ranking after its source changed from a table to product cards. The app supports both layouts and keeps the published positions and product links.
+- Display each ranking's period, source link, publication or observation date when available, and actual capture time. Keep the last successful data when a source fails, flag it as stale, and retain monthly snapshots for comparison.
+- Add FANZAFANS3D's month-end evaluation rankings for video, amateur, and VR. Preserve original positions when splitting categories or grouping standard and bonus editions. Keep neoero's final articles as a separate trends list with its methodology marked unverified.
+- Add a bookmark filter for entries that can be completed through JavDB. Combine performer filters in one searchable list and match the same name with or without a gender marker.
+- Browse JavDB rankings, Top 250 lists, and performer and studio catalogs in the app. View ratings and short reviews, see review counts on supported pages, and manage bookmarks from the results. Convert supported review text to Traditional Chinese locally.
+- Show cross-site matches as they arrive and merge them into existing bookmark links. Honor the saved player choice when opening a local video from a bookmark.
+
 ## 1.2.9 - 2026-12-19
 
 - Maintenance release. Includes the download compatibility, stability and Firebase diagnostic improvements introduced in 1.2.8.

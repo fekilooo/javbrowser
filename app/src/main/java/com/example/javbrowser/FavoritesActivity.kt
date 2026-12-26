@@ -73,15 +73,13 @@ class FavoritesActivity : LocalizedActivity() {
     private var filterBarGestureDetector: GestureDetector? = null
     private lateinit var cgFilterSources: com.google.android.material.chip.ChipGroup
     private lateinit var cgFilterActors: com.google.android.material.chip.ChipGroup
-    private lateinit var cgFilterMaleActors: com.google.android.material.chip.ChipGroup
     private lateinit var llFilterGenres: LinearLayout
     private lateinit var cgFilterRatings: com.google.android.material.chip.ChipGroup
     private lateinit var cgFilterVotes: com.google.android.material.chip.ChipGroup
     private lateinit var cgFilterDates: com.google.android.material.chip.ChipGroup
     private lateinit var cgFilterYears: com.google.android.material.chip.ChipGroup
     private lateinit var cgFilterCustom: com.google.android.material.chip.ChipGroup
-    private lateinit var etFemaleSearch: android.widget.EditText
-    private lateinit var etMaleSearch: android.widget.EditText
+    private lateinit var etActorSearch: android.widget.EditText
     private lateinit var btnTagEditMode: android.widget.Button
     private val drawerSectionExpanded = mutableMapOf(
         "sources" to true,
@@ -89,13 +87,11 @@ class FavoritesActivity : LocalizedActivity() {
         "actors" to true,
         "dates" to false,
         "years" to false,
-        "male" to false,
         "ratings" to false,
         "votes" to false,
         "genres" to false
     )
-    private var isFemaleExpanded = false
-    private var isMaleExpanded = false
+    private var isActorsExpanded = false
     private var isYearExpanded = false
     private var isTagEditMode = false
     private var lastBuildResult: List<FavoriteItem> = emptyList()
@@ -221,15 +217,13 @@ class FavoritesActivity : LocalizedActivity() {
         btnApplyDrawer = findViewById(R.id.btn_apply_drawer)
         cgFilterSources = findViewById(R.id.cg_filter_sources)
         cgFilterActors = findViewById(R.id.cg_filter_actors)
-        cgFilterMaleActors = findViewById(R.id.cg_filter_male_actors)
         llFilterGenres = findViewById(R.id.ll_filter_genres)
         cgFilterRatings = findViewById(R.id.cg_filter_ratings)
         cgFilterVotes = findViewById(R.id.cg_filter_votes)
         cgFilterDates = findViewById(R.id.cg_filter_dates)
         cgFilterYears = findViewById(R.id.cg_filter_years)
         cgFilterCustom = findViewById(R.id.cg_filter_custom)
-        etFemaleSearch = findViewById(R.id.et_female_search)
-        etMaleSearch = findViewById(R.id.et_male_search)
+        etActorSearch = findViewById(R.id.et_female_search)
         btnTagEditMode = findViewById(R.id.btn_tag_edit_mode)
         llSelectionBar = findViewById(R.id.ll_selection_bar)
         btnSelectCancel = findViewById(R.id.btn_select_cancel)
@@ -325,7 +319,8 @@ class FavoritesActivity : LocalizedActivity() {
         activeFilters.clear()
         prefs.getStringSet("filter_types", emptySet())?.forEach { type ->
             val values = prefs.getStringSet("filter_$type", emptySet()) ?: emptySet()
-            if (values.isNotEmpty()) activeFilters[type] = values.toMutableSet()
+            if (values.isNotEmpty()) activeFilters[type] =
+                (if (type == "actor") values.map(::actorFilterName).filter(String::isNotEmpty) else values.toList()).toMutableSet()
         }
         // 還原搜尋（設定文字但不觸發 TextWatcher，最後才一次 applyFilters）
         val searchText = prefs.getString("search", "") ?: ""
@@ -577,7 +572,6 @@ class FavoritesActivity : LocalizedActivity() {
             Triple("actors", R.id.header_section_actors, R.id.tv_arrow_actors to R.id.ll_body_actors),
             Triple("dates", R.id.header_section_dates, R.id.tv_arrow_dates to R.id.cg_filter_dates),
             Triple("years", R.id.header_section_years, R.id.tv_arrow_years to R.id.cg_filter_years),
-            Triple("male", R.id.header_section_male, R.id.tv_arrow_male to R.id.ll_body_male),
             Triple("ratings", R.id.header_section_ratings, R.id.tv_arrow_ratings to R.id.cg_filter_ratings),
             Triple("votes", R.id.header_section_votes, R.id.tv_arrow_votes to R.id.cg_filter_votes),
             Triple("genres", R.id.header_section_genres, R.id.tv_arrow_genres to R.id.ll_filter_genres)
@@ -645,22 +639,15 @@ class FavoritesActivity : LocalizedActivity() {
         }
         etSearch.addTextChangedListener(searchWatcher)
 
-        etFemaleSearch.addTextChangedListener(object : android.text.TextWatcher {
+        etActorSearch.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                isFemaleExpanded = false
+                isActorsExpanded = false
                 buildFilterDrawer(lastBuildResult)
             }
             override fun afterTextChanged(s: android.text.Editable?) {}
         })
-        etMaleSearch.addTextChangedListener(object : android.text.TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                isMaleExpanded = false
-                buildFilterDrawer(lastBuildResult)
-            }
-            override fun afterTextChanged(s: android.text.Editable?) {}
-        })
+
     }
 
     private fun loadFavorites() {
@@ -1088,7 +1075,7 @@ class FavoritesActivity : LocalizedActivity() {
     }
 
     private fun launchLocalVideo(file: LocalVideoFile) {
-        LocalVideoPlayback.openExternal(this, file.uri)
+        LocalVideoPlayback.openDownload(this, file.uri, file.fileName)
     }
 
     /**
@@ -1099,15 +1086,13 @@ class FavoritesActivity : LocalizedActivity() {
     private fun buildFilterDrawer(currentResult: List<FavoriteItem> = allFavorites) {
         lastBuildResult = currentResult
         // 統計目前結果集的 count
-        val femaleCount = mutableMapOf<String, Int>()
-        val maleCount   = mutableMapOf<String, Int>()
+        val actorCount = mutableMapOf<String, Int>()
         val genreCount  = mutableMapOf<String, Int>()
         val yearCount   = mutableMapOf<String, Int>()
         val customTagCount = mutableMapOf<String, Int>()
         currentResult.forEach { item ->
-            item.actors.forEach { a ->
-                if (a.endsWith("♂")) maleCount[a] = (maleCount[a] ?: 0) + 1
-                else femaleCount[a] = (femaleCount[a] ?: 0) + 1
+            item.actors.map(::actorFilterName).filter(String::isNotEmpty).distinct().forEach { a ->
+                actorCount[a] = (actorCount[a] ?: 0) + 1
             }
             mergedGenres(item).forEach { g -> genreCount[g] = (genreCount[g] ?: 0) + 1 }
             visibleCustomTags(item).forEach { tag -> customTagCount[tag] = (customTagCount[tag] ?: 0) + 1 }
@@ -1115,13 +1100,11 @@ class FavoritesActivity : LocalizedActivity() {
             if (!yr.isNullOrEmpty() && yr.all { it.isDigit() }) yearCount[yr] = (yearCount[yr] ?: 0) + 1
         }
 
-        // 演員（女）：從 allFavorites 取全集，但 count=0 且未選中的隱藏
-        val allFemale = mutableMapOf<String, Int>()
-        val allMale   = mutableMapOf<String, Int>()
+        // 演員：從 allFavorites 取全集，但 count=0 且未選中的隱藏
+        val allActors = mutableMapOf<String, Int>()
         allFavorites.forEach { item ->
-            item.actors.forEach { a ->
-                if (a.endsWith("♂")) allMale[a] = (allMale[a] ?: 0) + 1
-                else allFemale[a] = (allFemale[a] ?: 0) + 1
+            item.actors.map(::actorFilterName).filter(String::isNotEmpty).distinct().forEach { a ->
+                allActors[a] = (allActors[a] ?: 0) + 1
             }
         }
 
@@ -1171,6 +1154,17 @@ class FavoritesActivity : LocalizedActivity() {
                 "local",
                 "available"
             ) { setFilter("local", "available") }
+        )
+
+        val pendingJavDbCount = allFavorites.count { pendingJavDbCode(it) != null }
+        cgFilterSources.addView(
+            makeFilterChip(
+                LanguageManager.text(this, "待補全 JavDB 資料 ($pendingJavDbCount)", "Needs JavDB metadata ($pendingJavDbCount)"),
+                "#795548",
+                "#EFEBE9",
+                "metadata",
+                "javdb_pending"
+            ) { setFilter("metadata", "javdb_pending") }
         )
 
         // ── 自訂標籤區段 ────────────────────────────────────────────────
@@ -1275,67 +1269,36 @@ class FavoritesActivity : LocalizedActivity() {
         }
         if (cgFilterYears.childCount == 0) cgFilterYears.addView(makeNoDataLabel("尚無年份資料"))
 
-        // 女優（含搜尋 + 更多按鈕）
+        // 演員（含搜尋 + 更多按鈕）
         cgFilterActors.removeAllViews()
-        val femaleSearch = etFemaleSearch.text.toString().trim().lowercase()
-        val femaleChips = allFemale.keys
+        val actorSearch = etActorSearch.text.toString().trim().lowercase()
+        val actorChips = allActors.keys
             .filter { actor ->
-                val count = femaleCount[actor] ?: 0
+                val count = actorCount[actor] ?: 0
                 val isActive = activeFilters["actor"]?.contains(actor) == true
-                (count > 0 || isActive) && (femaleSearch.isEmpty() || actor.lowercase().contains(femaleSearch))
+                (count > 0 || isActive) && (actorSearch.isEmpty() || actor.lowercase().contains(actorSearch))
             }
-            .sortedByDescending { allFemale[it] }
-        val femaleLimit = 15
-        val showAllFemale = isFemaleExpanded || femaleChips.size <= femaleLimit
-        val femaleVisible = if (showAllFemale) femaleChips else femaleChips.take(femaleLimit)
-        femaleVisible.forEach { actor ->
-            val count = femaleCount[actor] ?: 0
+            .sortedByDescending { allActors[it] }
+        val actorLimit = 15
+        val showAllActors = isActorsExpanded || actorChips.size <= actorLimit
+        val visibleActors = if (showAllActors) actorChips else actorChips.take(actorLimit)
+        visibleActors.forEach { actor ->
+            val count = actorCount[actor] ?: 0
             cgFilterActors.addView(makeFilterChip("$actor ($count)", "#C2185B", "#FCE4EC", "actor", actor) {
                 setFilter("actor", actor)
             })
         }
-        if (!showAllFemale) {
-            val moreCount = femaleChips.size - femaleLimit
+        if (!showAllActors) {
+            val moreCount = actorChips.size - actorLimit
             cgFilterActors.addView(makeExpandTogglePill("更多 ($moreCount) ▾") {
-                isFemaleExpanded = true; buildFilterDrawer(lastBuildResult)
+                isActorsExpanded = true; buildFilterDrawer(lastBuildResult)
             })
-        } else if (isFemaleExpanded && femaleChips.size > femaleLimit) {
+        } else if (isActorsExpanded && actorChips.size > actorLimit) {
             cgFilterActors.addView(makeExpandTogglePill("收起 ▴") {
-                isFemaleExpanded = false; buildFilterDrawer(lastBuildResult)
+                isActorsExpanded = false; buildFilterDrawer(lastBuildResult)
             })
         }
-        if (cgFilterActors.childCount == 0) cgFilterActors.addView(makeNoDataLabel(LanguageManager.text(this, "尚無女優資料", "No actress data")))
-
-        // 男優（含搜尋 + 更多按鈕）
-        cgFilterMaleActors.removeAllViews()
-        val maleSearch = etMaleSearch.text.toString().trim().lowercase()
-        val maleChips = allMale.keys
-            .filter { actor ->
-                val count = maleCount[actor] ?: 0
-                val isActive = activeFilters["actor"]?.contains(actor) == true
-                (count > 0 || isActive) && (maleSearch.isEmpty() || actor.lowercase().contains(maleSearch))
-            }
-            .sortedByDescending { allMale[it] }
-        val maleLimit = 10
-        val showAllMale = isMaleExpanded || maleChips.size <= maleLimit
-        val maleVisible = if (showAllMale) maleChips else maleChips.take(maleLimit)
-        maleVisible.forEach { actor ->
-            val count = maleCount[actor] ?: 0
-            cgFilterMaleActors.addView(makeFilterChip("$actor ($count)", "#1565C0", "#E3F2FD", "actor", actor) {
-                setFilter("actor", actor)
-            })
-        }
-        if (!showAllMale) {
-            val moreCount = maleChips.size - maleLimit
-            cgFilterMaleActors.addView(makeExpandTogglePill(LanguageManager.text(this, "更多 ($moreCount) ▾", "More ($moreCount) ▾")) {
-                isMaleExpanded = true; buildFilterDrawer(lastBuildResult)
-            })
-        } else if (isMaleExpanded && maleChips.size > maleLimit) {
-            cgFilterMaleActors.addView(makeExpandTogglePill(LanguageManager.text(this, "收起 ▴", "Collapse ▴")) {
-                isMaleExpanded = false; buildFilterDrawer(lastBuildResult)
-            })
-        }
-        if (cgFilterMaleActors.childCount == 0) cgFilterMaleActors.addView(makeNoDataLabel(LanguageManager.text(this, "尚無男優資料", "No actor data")))
+        if (cgFilterActors.childCount == 0) cgFilterActors.addView(makeNoDataLabel(LanguageManager.text(this, "尚無演員資料", "No performer data")))
 
         // 評分：靜態選項，count=0 且未選中則隱藏
         cgFilterRatings.removeAllViews()
@@ -1423,26 +1386,22 @@ class FavoritesActivity : LocalizedActivity() {
         }
         if (llFilterGenres.childCount == 0) llFilterGenres.addView(makeNoDataLabel(LanguageManager.text(this, "尚無類別資料", "No genre data")))
 
-        updateDrawerSectionTitles(
-            femaleCount = femaleChips.size,
-            maleCount = maleChips.size
-        )
+        updateDrawerSectionTitles(actorChips.size)
     }
 
-    private fun updateDrawerSectionTitles(femaleCount: Int, maleCount: Int) {
+    private fun updateDrawerSectionTitles(actorCount: Int) {
         fun badge(count: Int): String = if (count > 0) " · 已選 $count" else ""
         val sourcesSel = (activeFilters["source"]?.size ?: 0) +
             (activeFilters["fc2"]?.size ?: 0) +
             (activeFilters["stripchat_live"]?.size ?: 0) +
-            (activeFilters["local"]?.size ?: 0)
+            (activeFilters["local"]?.size ?: 0) +
+            (activeFilters["metadata"]?.size ?: 0)
         findViewById<TextView>(R.id.tv_title_sources).text = "📡 狀態與來源${badge(sourcesSel)}"
         findViewById<TextView>(R.id.tv_title_custom).text = "🏷️ 自訂標籤${badge(activeFilters["custom"]?.size ?: 0)}"
-        val actorNamesSelected = activeFilters["actor"]?.count { !it.endsWith("♂") } ?: 0
-        val maleNamesSelected = activeFilters["actor"]?.count { it.endsWith("♂") } ?: 0
-        findViewById<TextView>(R.id.tv_title_actors).text = "👩 女優 ($femaleCount)${badge(actorNamesSelected)}"
+        val actorNamesSelected = activeFilters["actor"]?.size ?: 0
+        findViewById<TextView>(R.id.tv_title_actors).text = LanguageManager.text(this, "👥 演員 ($actorCount)", "👥 Performers ($actorCount)") + badge(actorNamesSelected)
         findViewById<TextView>(R.id.tv_title_dates).text = "📅 加入日期${badge(activeFilters["date"]?.size ?: 0)}"
         findViewById<TextView>(R.id.tv_title_years).text = "🗓 上市年份${badge(activeFilters["year"]?.size ?: 0)}"
-        findViewById<TextView>(R.id.tv_title_male).text = "👨 男優 ($maleCount)${badge(maleNamesSelected)}"
         findViewById<TextView>(R.id.tv_title_ratings).text = "⭐ 評分${badge(activeFilters["rating"]?.size ?: 0)}"
         findViewById<TextView>(R.id.tv_title_votes).text = "👥 評價人數${badge(activeFilters["votes"]?.size ?: 0)}"
         findViewById<TextView>(R.id.tv_title_genres).text = "🏷 類別${badge(activeFilters["genre"]?.size ?: 0)}"
@@ -1592,12 +1551,13 @@ class FavoritesActivity : LocalizedActivity() {
     }
 
     private fun setFilter(type: String, value: String) {
+        val normalizedValue = if (type == "actor") actorFilterName(value) else value
         val set = activeFilters.getOrPut(type) { mutableSetOf() }
-        if (set.contains(value)) {
-            set.remove(value)
+        if (set.contains(normalizedValue)) {
+            set.remove(normalizedValue)
             if (set.isEmpty()) activeFilters.remove(type)
         } else {
-            set.add(value)
+            set.add(normalizedValue)
         }
         etSearch.setText("")
         updateActiveFilterBar()
@@ -1653,6 +1613,9 @@ class FavoritesActivity : LocalizedActivity() {
         activeFilters["local"]?.forEach {
             chips.add(ChipEntry(LanguageManager.text(this, "有本地影片", "Has Local Video"), "local", it))
         }
+        activeFilters["metadata"]?.forEach {
+            chips.add(ChipEntry(LanguageManager.text(this, "待補全 JavDB 資料", "Needs JavDB metadata"), "metadata", it))
+        }
         activeFilters["stripchat_live"]?.forEach {
             chips.add(ChipEntry(LanguageManager.text(this, "● LIVE中", "● LIVE"), "stripchat_live", it))
         }
@@ -1694,7 +1657,7 @@ class FavoritesActivity : LocalizedActivity() {
             if (values.isEmpty()) return@forEach
             result = when (type) {
                 "actor" -> result.filter { item ->
-                    values.all { v -> item.actors.any { it.equals(v, ignoreCase = true) } }
+                    values.all { v -> item.actors.any { actorFilterName(it).equals(actorFilterName(v), ignoreCase = true) } }
                 }
                 "genre" -> result.filter { item ->
                     values.all { v -> mergedGenres(item).any { it.equals(v, ignoreCase = true) } }
@@ -1727,6 +1690,7 @@ class FavoritesActivity : LocalizedActivity() {
                     values.any { v -> matchesSourceFilter(item, v) }
                 }
                 "local" -> result.filter { item -> localVideosFor(item).isNotEmpty() }
+                "metadata" -> result.filter { item -> pendingJavDbCode(item) != null }
                 "stripchat_live" -> result.filter { item ->
                     stripchatStatuses[item.url] == StripchatLiveStatus.LIVE
                 }
@@ -1949,6 +1913,14 @@ class FavoritesActivity : LocalizedActivity() {
                 if (seen.add(key)) result.add(tag)
             }
         return result
+    }
+
+    private fun actorFilterName(value: String): String =
+        value.trim().trimEnd('♀', '♂', '\uFE0F', '\uFE0E').trim()
+
+    private fun pendingJavDbCode(item: FavoriteItem): String? {
+        if (item.isEnriched || isStripchatUrl(item.url) || fc2CodeFor(item) != null) return null
+        return item.javCode ?: JavDbScraper.extractJavCode(item.title)
     }
 
     private fun favoriteCoverCandidates(item: FavoriteItem): List<String> = buildList {
@@ -2430,15 +2402,26 @@ class FavoritesActivity : LocalizedActivity() {
                     )
                     holder.tvActors.visibility = View.VISIBLE
                     holder.tvActors.setOnClickListener {
+                        val actions = buildList {
+                            item.actors.forEach { name ->
+                                val cleanName = actorFilterName(name).ifBlank { name }
+                                add(
+                                    RoseDialogHelper.RoseAction(label = "♀ 看 $cleanName 的 JavDB 作品（含中字篩選）") {
+                                        JavDbBrowseActivity.startActor(this@FavoritesActivity, "", cleanName)
+                                    }
+                                )
+                                add(
+                                    RoseDialogHelper.RoseAction(label = "🔖 僅篩選書籤內的 $cleanName") {
+                                        setFilter("actor", name)
+                                        drawerLayout.closeDrawers()
+                                    }
+                                )
+                            }
+                        }
                         RoseDialogHelper.showActionMenu(
                             context = holder.itemView.context,
-                            title = "篩選演員",
-                            actions = item.actors.map { name ->
-                                RoseDialogHelper.RoseAction(label = "👤 $name") {
-                                    setFilter("actor", name)
-                                    drawerLayout.closeDrawers()
-                                }
-                            }
+                            title = "演員動作",
+                            actions = actions
                         )
                     }
                 } else {
@@ -2449,7 +2432,7 @@ class FavoritesActivity : LocalizedActivity() {
                 val metaParts = mutableListOf<String>()
                 if (!item.releaseDate.isNullOrEmpty()) metaParts.add(item.releaseDate)
                 if (!item.rating.isNullOrEmpty()) metaParts.add("★ ${item.rating}")
-                // 顯示 JavDB 來源，長按可校正
+                // 顯示 JavDB 來源，輕點看短評、長按可校正
                 val srcDisplay = item.javdbUrl
                     ?.removePrefix("https://")?.removePrefix("http://")
                     ?.let { "📍 $it" }
@@ -2457,8 +2440,17 @@ class FavoritesActivity : LocalizedActivity() {
                 if (metaParts.isNotEmpty()) {
                     holder.tvMeta.text = metaParts.joinToString("  |  ")
                     holder.tvMeta.visibility = View.VISIBLE
+                    holder.tvMeta.setOnClickListener {
+                        val videoId = item.javdbUrl?.let { JavDbHtmlParser.extractSegmentId(it, "v") }
+                        if (!videoId.isNullOrBlank()) {
+                            JavDbReviewSheet.showForVideoId(this@FavoritesActivity, videoId, resolvedJavCode.orEmpty())
+                        } else if (!resolvedJavCode.isNullOrBlank()) {
+                            JavDbReviewSheet.showForCode(this@FavoritesActivity, resolvedJavCode)
+                        }
+                    }
                 } else {
                     holder.tvMeta.visibility = View.GONE
+                    holder.tvMeta.setOnClickListener(null)
                 }
                 // 長按 tvMeta → 校正 JavDB 來源 URL
                 holder.tvMeta.setOnLongClickListener {
@@ -2541,8 +2533,7 @@ class FavoritesActivity : LocalizedActivity() {
                     holder.tvGenres.setOnClickListener(null)
                 }
             } else {
-                val enrichCode = if (isStripchatUrl(item.url) || fc2Code != null) null else
-                    item.javCode ?: JavDbScraper.extractJavCode(item.title)
+                val enrichCode = pendingJavDbCode(item)
                 holder.tvMeta.visibility = View.GONE
                 val genresForDisplay = mergedGenres(item)
                 if (genresForDisplay.isNotEmpty()) {

@@ -57,8 +57,14 @@ object LocalVideoPlayback {
             return
         }
         val prefs = activity.getSharedPreferences(DOWNLOAD_PREFS, Activity.MODE_PRIVATE)
-        val saved = DownloadPlayerChoice.fromStored(prefs.getString(PLAYER_CHOICE, null))
-        when (saved.forPlayback(chooseAgain)) {
+        val rawStored = prefs.getString(PLAYER_CHOICE, null)
+        val saved = DownloadPlayerChoice.fromStored(rawStored)
+        val effectiveChoice = if (!chooseAgain && rawStored == null && PrivacySettings(activity).alwaysUseInternalPlayer) {
+            DownloadPlayerChoice.INTERNAL
+        } else {
+            saved.forPlayback(chooseAgain)
+        }
+        when (effectiveChoice) {
             DownloadPlayerChoice.INTERNAL -> launchInternal(activity, uri, title)
             DownloadPlayerChoice.EXTERNAL -> launchExternal(activity, uri)
             DownloadPlayerChoice.ASK -> {

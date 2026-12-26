@@ -19,11 +19,47 @@ class JavDbWebViewScraper(private val context: Context) {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     fun enrichFavorite(javCode: String, callback: (JavVideoDetail?) -> Unit) {
+        if (JavDbScraper.isFc2Code(javCode)) {
+            callback(null)
+            return
+        }
+        // 優先走原生 JavDB API（速度快、自動繁體、帶快取），失敗才降級隱藏 WebView
+        Thread {
+            val nativeDetail = runCatching {
+                JavDbNativeClient(context).fetchVideoDetailOnlyByCode(javCode)
+            }.getOrNull()
+            if (nativeDetail != null) {
+                mainHandler.post { callback(nativeDetail) }
+            } else {
+                mainHandler.post { doSearch(javCode, callback) }
+            }
+        }.start()
+    }
+
+    /** 僅走隱藏 WebView 抓取（供 JavDbScraper 降級時呼叫，避免重複呼叫原生 API） */
+    fun enrichFavoriteViaWebView(javCode: String, callback: (JavVideoDetail?) -> Unit) {
         mainHandler.post { doSearch(javCode, callback) }
     }
 
-    /** 直接用指定 JavDB 頁面 URL 補全（跳過搜尋，避免誤選第一筆） */
+    /** 直接用指定 JavDB 頁面 URL 補全（優先走原生 API，失敗再降級隱藏 WebView） */
     fun enrichFromUrl(javCode: String, detailUrl: String, callback: (JavVideoDetail?) -> Unit) {
+        val videoId = JavDbHtmlParser.extractSegmentId(detailUrl, "v")
+        if (!videoId.isNullOrBlank()) {
+            Thread {
+                val nativeDetail = runCatching {
+                    JavDbNativeClient(context).fetchVideoDetailOnlyById(videoId, fallbackCode = javCode)
+                }.getOrNull()
+                if (nativeDetail != null) {
+                    mainHandler.post { callback(nativeDetail) }
+                } else {
+                    mainHandler.post {
+                        val webView = createWebView()
+                        doDetail(webView, javCode, detailUrl, callback)
+                    }
+                }
+            }.start()
+            return
+        }
         mainHandler.post {
             val webView = createWebView()
             doDetail(webView, javCode, detailUrl, callback)

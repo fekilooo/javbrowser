@@ -507,7 +507,7 @@
                     app:chipSpacingHorizontal="6dp"
                     app:chipSpacingVertical="6dp" />
 
-                <!-- 3. 女優 -->
+                <!-- 3. 演員 -->
                 <LinearLayout
                     android:id="@+id/header_section_actors"
                     android:layout_width="match_parent"
@@ -524,7 +524,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="👩 女優"
+                        android:text="👥 演員"
                         android:textSize="13sp"
                         android:textStyle="bold"
                         android:textColor="#F8BBD0" />
@@ -550,7 +550,7 @@
                         android:layout_marginStart="12dp"
                         android:layout_marginEnd="12dp"
                         android:layout_marginBottom="8dp"
-                        android:hint="搜尋女優..."
+                        android:hint="搜尋演員..."
                         android:textColor="#FFF5F8"
                         android:textColorHint="#9F8691"
                         android:textSize="12sp"
@@ -651,70 +651,6 @@
                     android:visibility="gone"
                     app:chipSpacingHorizontal="6dp"
                     app:chipSpacingVertical="6dp" />
-
-                <!-- 6. 男優 -->
-                <LinearLayout
-                    android:id="@+id/header_section_male"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:background="#2B1F28"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp"
-                    android:paddingTop="10dp"
-                    android:paddingBottom="10dp">
-                    <TextView
-                        android:id="@+id/tv_title_male"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="👨 男優"
-                        android:textSize="13sp"
-                        android:textStyle="bold"
-                        android:textColor="#F8BBD0" />
-                    <TextView
-                        android:id="@+id/tv_arrow_male"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="▾"
-                        android:textSize="13sp"
-                        android:textColor="#F48FB1" />
-                </LinearLayout>
-                <LinearLayout
-                    android:id="@+id/ll_body_male"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:paddingTop="8dp"
-                    android:paddingBottom="10dp"
-                    android:visibility="gone">
-                    <EditText
-                        android:id="@+id/et_male_search"
-                        android:layout_width="match_parent"
-                        android:layout_height="34dp"
-                        android:layout_marginStart="12dp"
-                        android:layout_marginEnd="12dp"
-                        android:layout_marginBottom="8dp"
-                        android:hint="搜尋男優..."
-                        android:textColor="#FFF5F8"
-                        android:textColorHint="#9F8691"
-                        android:textSize="12sp"
-                        android:paddingStart="12dp"
-                        android:paddingEnd="12dp"
-                        android:background="@drawable/bg_pink_search_dark"
-                        android:inputType="text"
-                        android:singleLine="true"
-                        android:imeOptions="actionSearch" />
-                    <com.google.android.material.chip.ChipGroup
-                        android:id="@+id/cg_filter_male_actors"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:paddingStart="12dp"
-                        android:paddingEnd="12dp"
-                        app:chipSpacingHorizontal="6dp"
-                        app:chipSpacingVertical="6dp" />
-                </LinearLayout>
 
                 <!-- 7. 評分 -->
                 <LinearLayout

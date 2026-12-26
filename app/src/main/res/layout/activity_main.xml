@@ -172,6 +172,55 @@
         app:layout_constraintBottom_toTopOf="@id/btn_copy_page_url"
         app:layout_constraintEnd_toEndOf="parent" />
 
+    <!-- 偵測到番號時浮現：一鍵查看 JavDB 評分、觀眾短評與女優作品 -->
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btn_javdb_reviews"
+        android:layout_width="52dp"
+        android:layout_height="52dp"
+        android:layout_marginEnd="14dp"
+        android:layout_marginBottom="10dp"
+        android:elevation="8dp"
+        android:insetTop="0dp"
+        android:insetBottom="0dp"
+        android:minHeight="0dp"
+        android:minWidth="0dp"
+        android:padding="0dp"
+        android:contentDescription="查看 JavDB 短評與女優"
+        android:text=""
+        android:visibility="gone"
+        app:icon="@drawable/ic_javdb_reviews"
+        app:iconSize="24dp"
+        app:iconPadding="0dp"
+        app:iconGravity="textStart"
+        app:iconTint="#2B1420"
+        app:backgroundTint="#FFD180"
+        app:strokeColor="#FFF3D1"
+        app:strokeWidth="1dp"
+        app:cornerRadius="26dp"
+        app:layout_constraintBottom_toTopOf="@id/btn_cross_site_search"
+        app:layout_constraintEnd_toEndOf="parent" />
+
+    <!-- 黃色短評按鈕右上角：即時顯示當下番號的 JavDB 短評數量 -->
+    <TextView
+        android:id="@+id/tv_javdb_review_badge"
+        android:layout_width="wrap_content"
+        android:layout_height="20dp"
+        android:minWidth="20dp"
+        android:paddingStart="5dp"
+        android:paddingEnd="5dp"
+        android:gravity="center"
+        android:text=""
+        android:textColor="#FFFFFF"
+        android:textSize="10.5sp"
+        android:textStyle="bold"
+        android:background="@drawable/bg_review_count_badge"
+        android:elevation="10dp"
+        android:visibility="gone"
+        app:layout_constraintTop_toTopOf="@id/btn_javdb_reviews"
+        app:layout_constraintEnd_toEndOf="@id/btn_javdb_reviews"
+        android:translationX="4dp"
+        android:translationY="-4dp" />
+
     <!-- Play Button (Top Right, visible when video detected) -->
     <com.google.android.material.button.MaterialButton
         android:id="@+id/btn_play"

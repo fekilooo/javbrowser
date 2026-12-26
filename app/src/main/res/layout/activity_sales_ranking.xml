@@ -115,6 +115,17 @@
         android:textColor="#F48FB1"
         android:textSize="12sp" />
 
+    <TextView
+        android:id="@+id/tv_sales_notice"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="6dp"
+        android:textColor="#BFA4B1"
+        android:textSize="11sp" />
+
     <ProgressBar
         android:id="@+id/progress_sales"
         style="?android:attr/progressBarStyleHorizontal"

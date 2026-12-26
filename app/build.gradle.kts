@@ -13,8 +13,8 @@ android {
         applicationId = "com.example.javbrowser"
         minSdk = 24
         targetSdk = 34
-        versionCode = 129
-        versionName = "1.2.9"
+        versionCode = 130
+        versionName = "1.2.10"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -60,6 +60,9 @@ dependencies {
 
     // HTML parsing for JavDB scraper
     implementation("org.jsoup:jsoup:1.17.2")
+
+    // 離線詞組級簡體轉繁體中文
+    implementation("com.github.houbb:opencc4j:1.8.1")
 
     // LocalBroadcastManager for in-app event notification
     implementation("androidx.localbroadcastmanager:localbroadcastmanager:1.1.0")

@@ -81,19 +81,35 @@ class JavDbScraper(private val context: Context) {
     }
 
     /**
-     * Two-step scrape: search JavDB → parse detail page.
-     * Delegates to [JavDbWebViewScraper] when "webview" method is selected in settings.
-     * Runs on a background thread (Scrape.do path) or main thread (WebView path).
-     * Callers must switch to the main thread themselves (runOnUiThread) for UI updates.
+     * 優先使用免伺服器原生 JavDB API（OkHttp + WebView Cookie + 繁體轉換 + 快取 + Cloudflare 降級），
+     * 穩定快速且不需付費 token；僅在失敗時才依設定降級至 WebView 或 Scrape.do。
      */
     fun enrichFavorite(javCode: String, callback: (JavVideoDetail?) -> Unit) {
-        val method = context.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
-            .getString("enrich_method", "scrapedo")
-        if (method == "webview") {
-            JavDbWebViewScraper(context).enrichFavorite(javCode, callback)
+        if (isFc2Code(javCode)) {
+            callback(null)
             return
         }
+        thread {
+            val nativeDetail = runCatching {
+                JavDbNativeClient(context).fetchVideoDetailOnlyByCode(javCode)
+            }.getOrNull()
+            if (nativeDetail != null) {
+                callback(nativeDetail)
+                return@thread
+            }
 
+            val method = context.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
+                .getString("enrich_method", "webview")
+            if (method == "webview" || apiToken.isEmpty()) {
+                JavDbWebViewScraper(context).enrichFavoriteViaWebView(javCode, callback)
+                return@thread
+            }
+
+            enrichViaScrapeDo(javCode, callback)
+        }
+    }
+
+    private fun enrichViaScrapeDo(javCode: String, callback: (JavVideoDetail?) -> Unit) {
         val token = apiToken
         if (token.isEmpty()) {
             callback(null)

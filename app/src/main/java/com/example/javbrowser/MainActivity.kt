@@ -59,7 +59,13 @@ class MainActivity : LocalizedActivity() {
     private lateinit var btnSettings: com.google.android.material.button.MaterialButton
     private lateinit var btnDownloads: com.google.android.material.button.MaterialButton
     private lateinit var btnCrossSiteSearch: com.google.android.material.button.MaterialButton
+    private lateinit var btnJavDbReviews: com.google.android.material.button.MaterialButton
+    private lateinit var tvJavDbReviewBadge: android.widget.TextView
     private lateinit var btnCopyPageUrl: com.google.android.material.button.MaterialButton
+    private val javDbPrefetchClient by lazy { JavDbNativeClient(this) }
+    private val javDbPrefetchExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private var javDbPrefetchGen = 0
+    private var javDbReviewCountForCode: Pair<String, String>? = null
     private lateinit var progressBar: android.widget.ProgressBar
     private lateinit var favoritesManager: FavoritesManager
     private lateinit var privacySettings: PrivacySettings
@@ -360,6 +366,40 @@ class MainActivity : LocalizedActivity() {
         btnSettings = findViewById(R.id.btn_settings)
         btnDownloads = findViewById(R.id.btn_downloads)
         btnCrossSiteSearch = findViewById(R.id.btn_cross_site_search)
+        btnJavDbReviews = findViewById(R.id.btn_javdb_reviews)
+        tvJavDbReviewBadge = findViewById(R.id.tv_javdb_review_badge)
+        btnJavDbReviews.setOnClickListener {
+            val code = crossSiteCode
+            if (code.isNullOrBlank()) {
+                Toast.makeText(this, "尚未偵測到目前頁面的番號", Toast.LENGTH_SHORT).show()
+            } else {
+                JavDbReviewSheet.showForCode(
+                    activity = this,
+                    javCode = code,
+                    onReviewsLoaded = { badgeText ->
+                        if (crossSiteCode.equals(code, ignoreCase = true)) {
+                            javDbReviewCountForCode = code to badgeText
+                            updateJavDbReviewBadgeUi()
+                        }
+                    },
+                    onOpenUrlInBrowser = { targetUrl ->
+                        webView.loadUrl(targetUrl)
+                    },
+                    onFavoriteChanged = {
+                        updateFavoriteIcon()
+                    },
+                )
+            }
+        }
+        btnJavDbReviews.setOnLongClickListener {
+            val code = crossSiteCode.orEmpty()
+            Toast.makeText(
+                this,
+                if (code.isNotBlank()) "查看 $code 的 JavDB 評分、短評與女優作品" else "查看 JavDB 短評",
+                Toast.LENGTH_SHORT
+            ).show()
+            true
+        }
         btnCopyPageUrl = findViewById(R.id.btn_copy_page_url)
         btnCopyPageUrl.setOnClickListener { copyCurrentPageUrl() }
         btnCopyPageUrl.setOnLongClickListener {
@@ -535,7 +575,8 @@ class MainActivity : LocalizedActivity() {
         return targetIntent.getBooleanExtra(EXTRA_RETURN_TO_LIVE_BOARD, false) ||
             targetIntent.getBooleanExtra(EXTRA_RETURN_TO_SALES, false) ||
             targetIntent.getBooleanExtra(BrowserNavigator.EXTRA_RETURN_TO_SEARCH, false) ||
-            targetIntent.getBooleanExtra(BrowserNavigator.EXTRA_RETURN_TO_HISTORY, false)
+            targetIntent.getBooleanExtra(BrowserNavigator.EXTRA_RETURN_TO_HISTORY, false) ||
+            targetIntent.getBooleanExtra(BrowserNavigator.EXTRA_RETURN_TO_JAVDB, false)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -1661,6 +1702,12 @@ class MainActivity : LocalizedActivity() {
             fun openSalesRankings() {
                 runOnUiThread {
                     startActivity(Intent(this@MainActivity, SalesRankingActivity::class.java))
+                }
+            }
+            @android.webkit.JavascriptInterface
+            fun openJavDbRanking() {
+                runOnUiThread {
+                    JavDbBrowseActivity.startRanking(this@MainActivity)
                 }
             }
             @android.webkit.JavascriptInterface
@@ -3021,6 +3068,8 @@ class MainActivity : LocalizedActivity() {
                 fullscreenContainer.addView(view)
                 fullscreenContainer.visibility = android.view.View.VISIBLE
                 btnCrossSiteSearch.visibility = View.GONE
+                btnJavDbReviews.visibility = View.GONE
+                if (::tvJavDbReviewBadge.isInitialized) tvJavDbReviewBadge.visibility = View.GONE
                 btnCopyPageUrl.visibility = View.GONE
                 val isStripchatFullscreen = webView.url
                     ?.contains("stripchat.com", ignoreCase = true) == true
@@ -4364,6 +4413,9 @@ class MainActivity : LocalizedActivity() {
                     val javCode = JavDbScraper.extractFc2Code(pageUrl, title, tags.joinToString(" "))
                         ?: JavDbScraper.extractJavCode(title)
                         ?: tags.firstNotNullOfOrNull { tag -> JavDbScraper.extractJavCode(tag) }
+                        ?: crossSiteCode?.takeIf { it.isNotBlank() }
+                        ?: extractJavCodesFromText("$pageUrl $title").firstOrNull()
+                            ?.let { JavDbScraper.normalizeJavCode(it) }
 
                     val added = favoritesManager.addFavorite(
                         title = title,
@@ -4478,6 +4530,9 @@ class MainActivity : LocalizedActivity() {
                     val javCode = JavDbScraper.extractFc2Code(pageUrl, title, obj.optString("code", ""))
                         ?: JavDbScraper.extractJavCode(obj.optString("code", ""))
                         ?: JavDbScraper.extractJavCode(title)
+                        ?: crossSiteCode?.takeIf { it.isNotBlank() }
+                        ?: extractJavCodesFromText("$pageUrl $title").firstOrNull()
+                            ?.let { JavDbScraper.normalizeJavCode(it) }
                     val added = favoritesManager.addFavorite(
                         title = title,
                         url = pageUrl,
@@ -4606,6 +4661,9 @@ class MainActivity : LocalizedActivity() {
                             val javCode = if (isStripchat) null else
                                 JavDbScraper.extractFc2Code(effectiveUrl, title)
                                     ?: JavDbScraper.extractJavCode(title)
+                                    ?: crossSiteCode?.takeIf { it.isNotBlank() }
+                                    ?: extractJavCodesFromText("$effectiveUrl $title").firstOrNull()
+                                        ?.let { JavDbScraper.normalizeJavCode(it) }
                             favoritesManager.addFavorite(title, effectiveUrl, cleanedThumbnailUrl, javCode = javCode)
                             Toast.makeText(this, "已加入書籤", Toast.LENGTH_SHORT).show()
                             setFavoriteButtonVisual(true)
@@ -4656,7 +4714,10 @@ class MainActivity : LocalizedActivity() {
                 }
                 val favorites = favoritesManager.getFavorites()
                 val currentNormUrl = favoriteComparisonKey(effectiveUrl)
-                val isFavorite = favorites.any { favoriteComparisonKey(it.url) == currentNormUrl }
+                val isStripchat = effectiveUrl.contains("stripchat.com", ignoreCase = true)
+                val isFavorite = favorites.any { favoriteComparisonKey(it.url) == currentNormUrl } ||
+                    (!isStripchat && !crossSiteCode.isNullOrBlank() &&
+                        favoritesManager.findFavoriteByCodeOrUrl(code = crossSiteCode, url = effectiveUrl) != null)
                 setFavoriteButtonVisual(isFavorite)
             }
         } else {
@@ -7260,8 +7321,9 @@ class MainActivity : LocalizedActivity() {
                 webView.goBack()
             }
         } else if (intent.getBooleanExtra(BrowserNavigator.EXTRA_RETURN_TO_SEARCH, false) ||
-            intent.getBooleanExtra(BrowserNavigator.EXTRA_RETURN_TO_HISTORY, false)) {
-            // 搜尋結果開啟的瀏覽頁已沒有上一頁，返回搜尋結果。
+            intent.getBooleanExtra(BrowserNavigator.EXTRA_RETURN_TO_HISTORY, false) ||
+            intent.getBooleanExtra(BrowserNavigator.EXTRA_RETURN_TO_JAVDB, false)) {
+            // 搜尋結果／播放紀錄／JavDB 榜單開啟的瀏覽頁已沒有上一頁，直接關閉返回原頁。
             finish()
         } else if (returnToSalesRanking) {
             // 排行頁仍在目前 task 下方；沒有網頁上一頁時回到原排行與捲動位置。
@@ -7341,6 +7403,14 @@ class MainActivity : LocalizedActivity() {
                 this,
                 "關閉並返回 Stripchat 即時榜",
                 "Close and return to Stripchat live board"
+            )
+            btnHome.setOnClickListener { finish() }
+        } else if (intent.getBooleanExtra(BrowserNavigator.EXTRA_RETURN_TO_JAVDB, false)) {
+            setHomeButtonVisual(true)
+            btnHome.contentDescription = LanguageManager.text(
+                this,
+                "關閉並返回 JavDB 榜單",
+                "Close and return to JavDB browse"
             )
             btnHome.setOnClickListener { finish() }
         } else {
@@ -7860,11 +7930,11 @@ class MainActivity : LocalizedActivity() {
                     }
                     .live-pill-btn:active { background: rgba(255, 255, 255, 0.22); }
 
-                    /* 4. 4 格 Bento 核心功能快選列 */
+                    /* 4. 5 格 Bento 核心功能快選列 */
                     .bento-grid {
                         display: grid;
-                        grid-template-columns: repeat(4, minmax(0, 1fr));
-                        gap: 8px;
+                        grid-template-columns: repeat(5, minmax(0, 1fr));
+                        gap: 6px;
                         margin-bottom: 16px;
                     }
                     .bento-item {
@@ -8103,7 +8173,15 @@ class MainActivity : LocalizedActivity() {
                                 <path d="M4 20V14M10 20V8M16 20V11M22 20V4"></path>
                             </svg>
                         </div>
-                        <span class="bento-label">${if (english) "Rankings" else "銷售排行"}</span>
+                        <span class="bento-label">${if (english) "Sales" else "銷售排行"}</span>
+                    </a>
+                    <a class="bento-item" href="javascript:Android.openJavDbRanking()">
+                        <div class="bento-icon-box bento-rose">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+                            </svg>
+                        </div>
+                        <span class="bento-label">${if (english) "JavDB Top" else "JavDB榜"}</span>
                     </a>
                     <a class="bento-item" href="javascript:Android.openPlaybackHistory()">
                         <div class="bento-icon-box bento-berry">
@@ -8396,12 +8474,57 @@ class MainActivity : LocalizedActivity() {
 
     private fun updateCrossSiteSearchButtonVisibility() {
         updateCopyPageUrlVisibility()
-        btnCrossSiteSearch.visibility = if (
-            isCrossSiteSupportedPage(currentPageUrl) && !isStripchatOverlayActive
+        val showCross = isCrossSiteSupportedPage(currentPageUrl) && !isStripchatOverlayActive && customView == null
+        btnCrossSiteSearch.visibility = if (showCross) View.VISIBLE else View.GONE
+        if (::btnJavDbReviews.isInitialized) {
+            btnJavDbReviews.visibility = if (showCross && !crossSiteCode.isNullOrBlank()) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
+        }
+        updateJavDbReviewBadgeUi()
+    }
+
+    private fun updateJavDbReviewBadgeUi() {
+        if (!::tvJavDbReviewBadge.isInitialized || !::btnJavDbReviews.isInitialized) return
+        val code = crossSiteCode
+        val matched = javDbReviewCountForCode
+        if (btnJavDbReviews.visibility == View.VISIBLE &&
+            !code.isNullOrBlank() &&
+            matched != null &&
+            matched.first.equals(code, ignoreCase = true)
         ) {
-            View.VISIBLE
+            tvJavDbReviewBadge.text = matched.second
+            tvJavDbReviewBadge.visibility = View.VISIBLE
         } else {
-            View.GONE
+            tvJavDbReviewBadge.visibility = View.GONE
+        }
+    }
+
+    private fun prefetchJavDbReviewCount(code: String) {
+        val normalized = JavDbScraper.normalizeJavCode(code).uppercase(Locale.ROOT)
+        // 若記憶體快取已存在直接秒顯示，零等待
+        JavDbNativeClient.getCachedReviewBadgeByCode(normalized)?.let { cachedBadge ->
+            javDbReviewCountForCode = code to cachedBadge
+            updateJavDbReviewBadgeUi()
+            return
+        }
+        val gen = ++javDbPrefetchGen
+        javDbReviewCountForCode = null
+        updateJavDbReviewBadgeUi()
+        javDbPrefetchExecutor.execute {
+            val bundle = runCatching {
+                javDbPrefetchClient.fetchDetailAndReviewsByCode(normalized, forceRefresh = false)
+            }.getOrNull()
+            runOnUiThread {
+                if (isFinishing || isDestroyed || gen != javDbPrefetchGen) return@runOnUiThread
+                if (!crossSiteCode.equals(code, ignoreCase = true)) return@runOnUiThread
+                if (bundle?.detail != null) {
+                    javDbReviewCountForCode = code to bundle.reviewBadgeText()
+                    updateJavDbReviewBadgeUi()
+                }
+            }
         }
     }
 
@@ -8445,18 +8568,26 @@ class MainActivity : LocalizedActivity() {
             normalized.length <= 40 && isCrossSiteSupportedPage(currentPageUrl)
         if (!valid) {
             crossSiteCode = null
+            javDbPrefetchGen++
+            javDbReviewCountForCode = null
             btnCrossSiteSearch.contentDescription = "統一跨站搜尋"
             updateCrossSiteSearchButtonVisibility()
             return
         }
 
+        val changed = !crossSiteCode.equals(normalized, ignoreCase = true)
         crossSiteCode = normalized
         btnCrossSiteSearch.contentDescription = "跨站搜尋 $normalized"
         updateCrossSiteSearchButtonVisibility()
+        if (changed) {
+            prefetchJavDbReviewCount(normalized)
+        }
     }
 
     private fun clearCrossSiteCode() {
         crossSiteCode = null
+        javDbPrefetchGen++
+        javDbReviewCountForCode = null
         updateCrossSiteSearchButtonVisibility()
     }
 
@@ -8684,6 +8815,7 @@ class MainActivity : LocalizedActivity() {
         dismissStripchatPrivacyShield()
         stopStripchatRecordingStatusMonitor()
         stripchatRecordingStatusExecutor.shutdownNow()
+        runCatching { javDbPrefetchExecutor.shutdownNow() }
         stopService(Intent(this, StripchatPrivacyKeepAliveService::class.java))
         super.onDestroy()
     }

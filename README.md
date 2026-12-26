@@ -8,7 +8,13 @@
 
 JAV Browser combines a site-aware WebView browser with stream detection, an internal fullscreen player, external-player handoff, direct MP4/HLS downloads, a searchable bookmark library, local-video management, and cloud-updatable ad-filter rules.
 
-## Version 1.2.9
+## Version 1.2.10
+
+- Restores MGS monthly rankings and shows the period, source, and capture date for each list. Previous snapshots remain available for comparison. See [Ranking sources](docs/sales-rankings.md).
+- Adds in-app JavDB browsing and short reviews, a bookmark filter for missing JavDB metadata, and a single searchable performer filter.
+- Displays cross-site matches sooner and respects the saved player preference for local playback from bookmarks.
+
+### Version 1.2.9 improvements
 
 Maintenance release with the download compatibility, stability and Firebase diagnostic improvements from 1.2.8.
 

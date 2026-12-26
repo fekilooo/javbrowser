@@ -67,7 +67,13 @@ data class SalesSection(
     val note: String,
     val sourceUrl: String,
     val items: List<SalesItem>,
-    val error: String = ""
+    val error: String = "",
+    val sourceName: String = "來源未確認",
+    val scope: String = "來源未公布",
+    val method: String = "來源未公布計算方式",
+    val sourceDate: String = "來源未公布",
+    val capturedAt: Long = 0L,
+    val month: String = ""
 )
 
 class SalesRankingActivity : LocalizedActivity() {
@@ -80,6 +86,8 @@ class SalesRankingActivity : LocalizedActivity() {
     private var sections: List<SalesSection> = emptyList()
     private var selected: SalesCategory? = null
     private var selectedSource: String? = null
+    private var selectedMonth: String? = null
+    private var refreshing = false
     private val executor = Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -101,7 +109,7 @@ class SalesRankingActivity : LocalizedActivity() {
         if (cached != null) {
             sections = cached.first
             showSections()
-            status.text = "已更新：${formatTime(cached.second)}（本機快取）"
+            status.text = if (cached.second > 0) "App 上次更新：${formatTime(cached.second)}（本機快取；非統計期間）" else "正在更新舊版快取的來源資訊…"
             progress.visibility = View.GONE
             if (System.currentTimeMillis() - cached.second > SalesRankingRepository.CACHE_MAX_AGE) refresh(false)
         } else {
@@ -132,6 +140,7 @@ class SalesRankingActivity : LocalizedActivity() {
             val pill = createFilterPill(label, selected == category) {
                 selected = category
                 selectedSource = null
+                selectedMonth = null
                 buildFilters()
                 buildSourceFilters()
                 showSections()
@@ -140,6 +149,24 @@ class SalesRankingActivity : LocalizedActivity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT, dp(32)
             ).apply { marginEnd = dp(8) })
         }
+        filters.addView(createFilterPill(selectedMonth ?: "歷史期別", selectedMonth != null) {
+            val history = SalesRankingRepository.loadHistory(this)
+            if (history.isEmpty()) {
+                Toast.makeText(this, "尚未保存月份快照；成功更新後會開始保留", Toast.LENGTH_SHORT).show()
+            } else {
+                RoseDialogHelper.showActionMenu(
+                    context = this,
+                    title = "選擇已保存的月份（每來源首次成功抓取快照）",
+                    actions = listOf(RoseDialogHelper.RoseAction(label = "最新資料") {
+                        selectedMonth = null; buildFilters(); showSections()
+                    }) + history.map { it.month }.distinct().sortedDescending().map { month ->
+                        RoseDialogHelper.RoseAction(label = month) {
+                            selectedMonth = month; buildFilters(); showSections()
+                        }
+                    }
+                )
+            }
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(32)))
     }
 
     private fun buildSourceFilters() {
@@ -174,28 +201,36 @@ class SalesRankingActivity : LocalizedActivity() {
     }
 
     private fun refresh(manual: Boolean) {
+        if (refreshing) return
+        refreshing = true
         progress.visibility = View.VISIBLE
         status.text = if (manual) "正在強制更新所有來源…" else "正在取得最新排行…"
         executor.execute {
             val result = SalesRankingRepository(this).fetchAll()
             if (result.any { it.items.isNotEmpty() }) SalesRankingRepository.saveCache(this, result)
             runOnUiThread {
+                refreshing = false
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 sections = result
                 progress.visibility = View.GONE
                 buildSourceFilters()
                 showSections()
-                val ok = result.count { it.items.isNotEmpty() }
+                val ok = result.count { it.error.isBlank() && it.capturedAt > 0 }
                 val failed = result.size - ok
-                status.text = "更新完成：$ok 個來源成功" + if (failed > 0) "、$failed 個暫時無法讀取" else ""
+                status.text = "App 更新：${formatTime(System.currentTimeMillis())}｜$ok 張榜成功" + if (failed > 0) "、$failed 張暫時無法更新（各榜資料日期見下方）" else "（統計期間見各榜）"
             }
         }
     }
 
     private fun showSections() {
-        val shown = sections.filter {
+        val data = selectedMonth?.let { month -> SalesRankingRepository.loadHistory(this).filter { it.month == month } } ?: sections
+        val shown = data.filter {
             (selected == null || it.category == selected) && (selectedSource == null || it.id == selectedSource)
         }
+        findViewById<TextView>(R.id.tv_sales_notice).text =
+            (selectedMonth?.let { "目前顯示：$it 已保存月份快照，非今日即時榜。\n" } ?: "") +
+            "各榜分開列出、不合併計分；各榜第一名不代表相同銷售規模。實體榜為單一通路店內排行，不代表全日本市場；評價與趨勢榜非官方整月銷量。" +
+            if (shown.isEmpty()) "\n此期沒有符合條件的已保存榜單。" else ""
         recycler.adapter = SalesRankingAdapter(shown, ::openInsideApp, ::searchOnMissAv)
         recycler.scrollToPosition(0)
     }
@@ -249,7 +284,8 @@ private class SalesRankingAdapter(
         sections.forEach { section ->
             add(Header(section))
             section.items.forEach { add(Row(section, it)) }
-            if (section.items.isEmpty()) add(Row(section, SalesItem(null, "此來源目前無可顯示資料", detail = section.error)))
+            if (section.items.isEmpty()) add(Row(section, SalesItem(null,
+                if (section.error.isBlank() && section.capturedAt > 0) "本期來源未列此類作品（0 部）" else "此來源目前無可顯示資料", detail = section.error)))
         }
     }
 
@@ -275,8 +311,14 @@ private class SalesRankingAdapter(
         private val note: TextView = view.findViewById(R.id.tv_source_note)
         fun bind(section: SalesSection, openUrl: (String) -> Unit) {
             title.text = section.title
-            period.text = section.period
-            note.text = section.note + if (section.error.isNotBlank()) "\n⚠ ${section.error}" else ""
+            val captured = if (section.capturedAt > 0) SimpleDateFormat("yyyy-MM-dd HH:mm z", Locale.TAIWAN).apply {
+                timeZone = java.util.TimeZone.getTimeZone("Asia/Tokyo")
+            }.format(Date(section.capturedAt)) else "舊資料未記錄，不能推定日期"
+            period.text = "統計期間：${section.period}\n來源記錄／發表日：${section.sourceDate}\n資料日期（App 實際抓取）：$captured" +
+                if (section.error.isNotBlank()) "\n⚠ 來源暫時無法更新${if (section.items.isNotEmpty()) "，顯示上次成功資料" else "，尚無可用快取"}" else ""
+            note.text = "來源：${section.sourceName}\n${section.sourceUrl}\n類別範圍：${section.scope}\n算法／完整性：${section.method}" +
+                (if (section.note.isNotBlank()) "\n${section.note}" else "") +
+                (if (section.error.isNotBlank()) "\n更新錯誤：${section.error}" else "")
             itemView.setOnClickListener { openUrl(section.sourceUrl) }
         }
     }
@@ -300,243 +342,10 @@ private class SalesRankingAdapter(
             detail.visibility = if (item.detail.isBlank()) View.GONE else View.VISIBLE
             cover.visibility = if (item.imageUrl.isBlank()) View.GONE else View.VISIBLE
             if (item.imageUrl.isNotBlank()) Glide.with(cover).load(item.imageUrl).centerCrop().into(cover) else Glide.with(cover).clear(cover)
-            itemView.setOnClickListener { searchItem(item) }
+            itemView.setOnClickListener(if (item.rank != null) View.OnClickListener { searchItem(item) } else null)
         }
     }
 }
-
-class SalesRankingRepository(private val context: Context) {
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .build()
-
-    fun fetchAll(): List<SalesSection> = listOf(
-        source("proclivity", "Proclivity-DB｜FANZA 女優月榜", SalesCategory.ONLINE,
-            "FANZA 官方月間女優排名的歷史保存；不是公開的精確銷售套數。", PROCLIVITY, ::parseProclivity),
-        source("neoero", "neoero｜FANZA 作品趨勢", SalesCategory.ONLINE,
-            "依 FANZA 每日名次進行的獨自集計，適合觀察當月熱門作品。", NEOERO, ::parseNeoero),
-        source("mgs", "MGS｜作品月榜", SalesCategory.ONLINE,
-            "MGS 海外可能限制存取；使用會連回 MGS 商品頁的公開月榜整理。", MGS_ARCHIVE, ::parseMgs),
-        source("nobunaga", "信長書店｜關西實體 DVD 月榜", SalesCategory.PHYSICAL,
-            "關西大型實體通路。官方文章有時只以文字公開 Top 20 中的部分名次。", NOBUNAGA, ::parseNobunaga),
-        source("tokyo", "東京書店｜廣島實體 DVD 月榜", SalesCategory.PHYSICAL,
-            "廣島地方實體通路的每月店頭銷售實績。", TOKYO, ::parseTokyo),
-        source("kaitori", "買取りまっくす｜店頭銷售榜", SalesCategory.PHYSICAL,
-            "關西／西日本各分店的公開店頭排行；來源未標示精確統計期間。", KAITORI, ::parseKaitori)
-    )
-
-    private fun source(
-        id: String, title: String, category: SalesCategory, note: String, url: String,
-        parser: (String) -> Pair<String, List<SalesItem>>
-    ): SalesSection = try {
-        val (period, items) = parser(url)
-        SalesSection(id, title, category, period, note, url, items)
-    } catch (e: Exception) {
-        SalesSection(id, title, category, "等待下次更新", note, url, emptyList(), cleanError(e))
-    }
-
-    private fun get(url: String, cookie: String = ""): Document {
-        val builder = Request.Builder().url(url).header("User-Agent", USER_AGENT)
-        if (cookie.isNotBlank()) builder.header("Cookie", cookie)
-        client.newCall(builder.build()).execute().use { response ->
-            if (!response.isSuccessful) error("HTTP ${response.code}")
-            return Jsoup.parse(response.body?.string().orEmpty(), response.request.url.toString())
-        }
-    }
-
-    private fun parseProclivity(url: String): Pair<String, List<SalesItem>> {
-        val doc = get(url)
-        val period = doc.selectFirst("p:matches(\\d{4}年\\d{1,2}月度ランキング)")?.text()
-            ?.let { Regex("(\\d{4}年\\d{1,2}月度)").find(it)?.value } ?: "最新月榜"
-        val items = doc.select("table.ranking-table tbody tr").mapNotNull { row ->
-            val cells = row.select("td")
-            val rank = cells.getOrNull(0)?.text()?.toIntOrNull() ?: return@mapNotNull null
-            val actress = cells.getOrNull(1)?.text()?.trim().orEmpty()
-            SalesItem(rank, actress, actress = actress,
-                detail = "上月變化：${cells.getOrNull(2)?.text().orEmpty()}　歷史最高：${cells.getOrNull(3)?.text().orEmpty()}",
-                linkUrl = cells.getOrNull(1)?.selectFirst("a")?.absUrl("href").orEmpty())
-        }.take(100)
-        require(items.isNotEmpty()) { "找不到榜單欄位，來源可能已改版" }
-        return period to items
-    }
-
-    private fun parseNeoero(url: String): Pair<String, List<SalesItem>> {
-        val home = get(url)
-        val link = home.select("a[href]").firstOrNull {
-            it.text().contains("セクシービデオランキング") && it.attr("href").contains("/article/")
-        }?.absUrl("href") ?: error("找不到最新作品榜連結")
-        val doc = get(link)
-        val heading = doc.selectFirst("h1")?.text().orEmpty()
-        val period = Regex("\\d{4}年\\d{1,2}月").find(heading)?.value ?: "最新月榜"
-        val items = doc.select("li.video-item").mapIndexedNotNull { index, row ->
-            val title = row.selectFirst(".title-text")?.text()?.trim().orEmpty()
-            if (title.isBlank()) return@mapIndexedNotNull null
-            val rank = Regex("\\d+").find(row.selectFirst(".ranking-badge")?.text().orEmpty())?.value?.toIntOrNull() ?: index + 1
-            val actress = row.selectFirst(".info .name")?.text()?.replace("出演：", "")?.trim().orEmpty()
-            val product = row.select("a[href]").firstOrNull { it.absUrl("href").contains("mgstage.com") || it.absUrl("href").contains("dmm.co.jp") }
-            val code = extractCode(row.select("a[href], iframe[src]").joinToString(" ") {
-                it.absUrl(if (it.hasAttr("href")) "href" else "src")
-            })
-            SalesItem(rank, title, actress, code = code, imageUrl = row.selectFirst(".thumbnail img")?.absUrl("src").orEmpty(),
-                linkUrl = product?.absUrl("href").takeUnless { it.isNullOrBlank() } ?: link)
-        }.take(20)
-        require(items.isNotEmpty()) { "找不到作品列，來源可能已改版" }
-        return (period + if (heading.contains("暫定")) "（暫定）" else "") to items
-    }
-
-    private fun parseMgs(url: String): Pair<String, List<SalesItem>> {
-        val archive = get(url)
-        val link = archive.select("a[href]").firstOrNull {
-            it.text().contains("MGS動画 月間ランキング")
-        }?.absUrl("href") ?: error("找不到最新 MGS 月榜")
-        val doc = get(link)
-        val heading = doc.selectFirst("h1")?.text().orEmpty()
-        val period = Regex("\\d{4}年\\d{2}月").find(heading)?.value ?: "最新月榜"
-        val items = doc.select("table.product-data-table tbody tr").mapNotNull { row ->
-            val cells = row.select("td")
-            if (cells.size < 4) return@mapNotNull null
-            val rank = Regex("(\\d+)位").find(cells[1].text())?.groupValues?.get(1)?.toIntOrNull() ?: return@mapNotNull null
-            val a = cells[1].selectFirst("a[href]")
-            SalesItem(rank, a?.text()?.trim().orEmpty(), actress = cells[2].text(), code = cells[3].text(),
-                maker = cells.getOrNull(4)?.text().orEmpty(), detail = cells.getOrNull(6)?.text().orEmpty(),
-                imageUrl = cells[0].selectFirst("img")?.absUrl("src").orEmpty(), linkUrl = a?.absUrl("href").orEmpty())
-        }.take(50)
-        require(items.isNotEmpty()) { "找不到 MGS 作品列" }
-        return period to items
-    }
-
-    private fun parseNobunaga(url: String): Pair<String, List<SalesItem>> {
-        val archive = get(url)
-        val link = archive.select("a[href]").firstOrNull { it.text().contains("信長書店グループDVDランキング") }
-            ?.absUrl("href") ?: error("找不到最新信長書店月榜")
-        val doc = get(link)
-        val heading = doc.selectFirst("h1")?.text().orEmpty()
-        val period = Regex("\\d{1,2}月発表").find(heading)?.value ?: "最新月榜"
-        val items = mutableListOf<SalesItem>()
-        doc.select(".entrybody h1, .entrybody h2, article h1").forEach { marker ->
-            val rank = Regex("第[ 　]*([0-9０-９]+)位").find(marker.text())?.groupValues?.get(1)?.toAsciiDigits()?.toIntOrNull() ?: return@forEach
-            var cursor: Element? = marker.nextElementSibling()
-            var title = ""
-            var image = ""
-            var info = ""
-            repeat(6) {
-                if (cursor != null) {
-                    if (title.isBlank() && cursor!!.tagName() in listOf("h1", "h2", "h3")) title = cursor!!.text()
-                    if (image.isBlank()) image = cursor!!.selectFirst("img")?.absUrl("src").orEmpty()
-                    if (cursor!!.tagName() == "p") info += " " + cursor!!.text()
-                    cursor = cursor!!.nextElementSibling()
-                }
-            }
-            if (title.isNotBlank()) {
-                val maker = Regex("メーカー[：:]\\s*([^　 ]+)").find(info)?.groupValues?.get(1).orEmpty()
-                val code = Regex("品番[：:]\\s*([A-Za-z0-9-]+)").find(info)?.groupValues?.get(1).orEmpty()
-                items += SalesItem(rank, title, code = code, maker = maker, imageUrl = image, linkUrl = link)
-            }
-        }
-        require(items.isNotEmpty()) { "找不到信長書店名次" }
-        return period to items.distinctBy { it.rank }.sortedBy { it.rank }
-    }
-
-    private fun parseTokyo(url: String): Pair<String, List<SalesItem>> {
-        val doc = get(url, "AUTH_TYOKYOSYOTEN_LEPTON=1")
-        val items = doc.select("#sec1 .rows .list").mapIndexedNotNull { index, row ->
-            val title = row.selectFirst(".body .title")?.text()?.trim().orEmpty()
-            if (title.isBlank()) return@mapIndexedNotNull null
-            val fields = mutableMapOf<String, String>()
-            row.select(".body .info dl").forEach { dl -> fields[dl.selectFirst("dt")?.text().orEmpty()] = dl.selectFirst("dd")?.text().orEmpty() }
-            val rankText = row.selectFirst(".ranking")?.text().orEmpty()
-            val rank = Regex("\\d+").find(rankText)?.value?.toIntOrNull() ?: index + 1
-            val imageUrl = row.selectFirst(".img > img")?.absUrl("src").orEmpty()
-            SalesItem(rank, title, actress = fields["出演者"].orEmpty(), code = extractCode(imageUrl), maker = fields["メーカー"].orEmpty(),
-                detail = fields["発売日"].orEmpty(), imageUrl = row.selectFirst(".img > img")?.absUrl("src").orEmpty(), linkUrl = url)
-        }.take(20)
-        require(items.isNotEmpty()) { "年齡確認未通過或榜單結構已改版" }
-        return "最新月榜" to items
-    }
-
-    private fun parseKaitori(url: String): Pair<String, List<SalesItem>> {
-        val doc = get(url)
-        val items = doc.select("#list tbody tr").mapNotNull { row ->
-            val rank = row.select("td.rank img[alt]").mapNotNull { Regex("(\\d+)位").find(it.attr("alt"))?.groupValues?.get(1)?.toIntOrNull() }.firstOrNull()
-                ?: return@mapNotNull null
-            val cover = row.selectFirst("td.photo img[src*=week_ranking]") ?: return@mapNotNull null
-            val raw = cover.attr("alt").replace(Regex("width=.*$"), "").trim()
-            val link = row.selectFirst("td.txt h3 a[href]")?.absUrl("href").orEmpty()
-            val detail = row.selectFirst("td.txt")?.ownText()?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
-            SalesItem(rank, raw.ifBlank { "第 ${rank} 名作品" }, code = extractCode(link), detail = detail,
-                imageUrl = cover.absUrl("src"), linkUrl = link)
-        }.distinctBy { it.rank }.sortedBy { it.rank }.take(10)
-        require(items.isNotEmpty()) { "找不到店頭排行榜" }
-        return "目前公開榜（來源未標期間）" to items
-    }
-
-    private fun cleanError(e: Exception): String = (e.message ?: e.javaClass.simpleName).take(120)
-
-    private fun extractCode(text: String): String {
-        val raw = Regex("(?:cid=|product_detail/)([A-Za-z0-9_-]+)", RegexOption.IGNORE_CASE)
-            .find(text)?.groupValues?.get(1)
-            ?: Regex("/([A-Za-z]{2,10})[-_]?([0-9]{3,5})(?:ps)?\\.", RegexOption.IGNORE_CASE)
-                .find(text)?.let { "${it.groupValues[1]}-${it.groupValues[2]}" }
-            ?: return ""
-        val cleaned = raw.removePrefix("1").removeSuffix("ps").removeSuffix("PS")
-        val parts = Regex("([A-Za-z]+)[-_]?(\\d{3,5})").find(cleaned) ?: return cleaned.uppercase()
-        return "${parts.groupValues[1].uppercase()}-${parts.groupValues[2]}"
-    }
-
-    companion object {
-        const val CACHE_MAX_AGE = 24L * 60 * 60 * 1000
-        private const val PREFS = "sales_ranking_cache"
-        private const val KEY_DATA = "data"
-        private const val KEY_TIME = "time"
-        private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124 Mobile Safari/537.36"
-        private const val PROCLIVITY = "https://proclivity-db.com/"
-        private const val NEOERO = "https://neoero.net/"
-        private const val MGS_ARCHIVE = "https://shiroutowiki.work/ranking/"
-        private const val NOBUNAGA = "https://www.e-nobunaga.com/blog/dvd/"
-        private const val TOKYO = "https://tyokyosyoten-lepton.com/adult_dvd_ranking/"
-        private const val KAITORI = "http://www.kaitorimax.com/ranking/ranking.html"
-
-        fun saveCache(context: Context, sections: List<SalesSection>) {
-            val arr = JSONArray()
-            sections.forEach { section ->
-                arr.put(JSONObject().apply {
-                    put("id", section.id); put("title", section.title); put("category", section.category.name)
-                    put("period", section.period); put("note", section.note); put("sourceUrl", section.sourceUrl); put("error", section.error)
-                    put("items", JSONArray().apply { section.items.forEach { item -> put(item.toJson()) } })
-                })
-            }
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .putString(KEY_DATA, arr.toString()).putLong(KEY_TIME, System.currentTimeMillis()).apply()
-        }
-
-        fun loadCache(context: Context): Pair<List<SalesSection>, Long>? {
-            return try {
-                val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                val time = prefs.getLong(KEY_TIME, 0L)
-                val raw = prefs.getString(KEY_DATA, null) ?: return null
-                val arr = JSONArray(raw)
-                val sections = (0 until arr.length()).map { i ->
-                    val o = arr.getJSONObject(i)
-                    val itemArray = o.getJSONArray("items")
-                    SalesSection(o.getString("id"), o.getString("title"), SalesCategory.valueOf(o.getString("category")),
-                        o.getString("period"), o.getString("note"), o.getString("sourceUrl"),
-                        (0 until itemArray.length()).map { SalesItem.fromJson(itemArray.getJSONObject(it)) }, o.optString("error"))
-                }
-                sections to time
-            } catch (_: Exception) { null }
-        }
-
-        private fun SalesItem.toJson() = JSONObject().apply {
-            put("rank", rank ?: JSONObject.NULL); put("title", title); put("actress", actress); put("code", code)
-            put("maker", maker); put("detail", detail); put("imageUrl", imageUrl); put("linkUrl", linkUrl)
-        }
-
-    }
-}
-
-private fun String.toAsciiDigits(): String = map { c -> if (c in '０'..'９') ('0'.code + c.code - '０'.code).toChar() else c }.joinToString("")
 
 class SalesRankingWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {

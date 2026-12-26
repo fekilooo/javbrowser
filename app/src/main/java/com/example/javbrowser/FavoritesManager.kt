@@ -49,6 +49,29 @@ class FavoritesManager(context: Context) {
         FavoriteCoverCache(appContext).delete(url)
     }
 
+    /** 依番號（正規化比對）或 URL / JavDB 來源網址查詢是否已收藏於書籤 */
+    fun findFavoriteByCodeOrUrl(code: String? = null, url: String? = null): FavoriteItem? {
+        val favorites = getFavorites()
+        val normCode = code?.trim()?.takeIf { it.isNotEmpty() }?.let { JavDbScraper.normalizeJavCode(it) }
+        val cleanUrl = url?.trim()?.takeIf { it.isNotEmpty() }?.trimEnd('/')
+        return favorites.firstOrNull { item ->
+            val matchUrl = cleanUrl != null && (
+                item.url.trimEnd('/').equals(cleanUrl, ignoreCase = true) ||
+                    item.javdbUrl?.trimEnd('/')?.equals(cleanUrl, ignoreCase = true) == true
+                )
+            val matchCode = normCode != null && !item.javCode.isNullOrBlank() &&
+                JavDbScraper.normalizeJavCode(item.javCode).equals(normCode, ignoreCase = true)
+            matchUrl || matchCode
+        }
+    }
+
+    /** 依番號或 URL 移除書籤，回傳是否有實際移除 */
+    fun removeFavoriteByCodeOrUrl(code: String? = null, url: String? = null): Boolean {
+        val existing = findFavoriteByCodeOrUrl(code, url) ?: return false
+        removeFavorite(existing.url)
+        return true
+    }
+
     fun updateFavoriteThumbnail(url: String, thumbnailUrl: String?) {
         val list = getFavorites().toMutableList()
         val index = list.indexOfFirst { it.url == url }
@@ -90,13 +113,15 @@ class FavoritesManager(context: Context) {
             .apply()
     }
 
-    /** 更新書籤的跨站相關 URL */
+    /** 更新書籤的跨站相關 URL（合併寫入，支援漸進式逐站回報不互相覆蓋） */
     fun updateRelatedUrls(url: String, relatedUrls: Map<String, String>) {
-        if (isStripchatUrl(url)) return
+        if (isStripchatUrl(url) || relatedUrls.isEmpty()) return
         val list = getFavorites().toMutableList()
         val index = list.indexOfFirst { it.url == url }
         if (index >= 0) {
-            list[index] = list[index].copy(relatedUrls = relatedUrls)
+            val merged = list[index].relatedUrls.toMutableMap()
+            merged.putAll(relatedUrls)
+            list[index] = list[index].copy(relatedUrls = merged)
             saveFavorites(list)
         }
     }

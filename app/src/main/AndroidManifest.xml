@@ -164,6 +164,10 @@
             android:name=".StripchatLiveBoardActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:theme="@style/Theme.AppCompat.NoActionBar" />
+        <activity
+            android:name=".JavDbBrowseActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:theme="@style/Theme.AppCompat.NoActionBar" />
         <service
             android:name=".VideoDownloadService"
             android:exported="false"

@@ -35,7 +35,7 @@ object CrossSiteChecker {
     const val KEY_JAVDAY            = "javday"
     const val KEY_SUPJAV            = "supjav"
     const val KEY_JAVRATE           = "javrate"
-    private val additionalSiteExecutor = java.util.concurrent.Executors.newFixedThreadPool(2)
+    private val fastHttpExecutor = java.util.concurrent.Executors.newFixedThreadPool(4)
 
     fun checkAll(
         context: Context,
@@ -43,82 +43,152 @@ object CrossSiteChecker {
         sourceUrl: String,
         callback: (Map<String, String>) -> Unit
     ) {
-        val code     = javCode.lowercase().trim()
-        val extendedCallback: (Map<String, String>) -> Unit = { existing ->
-            val providers = SearchProviderFactory.create(context.applicationContext).values.filter {
-                it.site.id in setOf(KEY_JAVDAY, KEY_SUPJAV, KEY_JAVRATE) &&
-                    !it.site.isAllowedHost(runCatching { java.net.URI(sourceUrl).host }.getOrNull().orEmpty())
-            }
-            additionalSiteExecutor.execute {
-                val found = existing.toMutableMap()
-                providers.forEach { provider ->
-                    val request = SearchRequest(java.util.UUID.randomUUID().toString(), code, code.uppercase(),
-                        SearchMode.CODE, listOf(provider.site.id), provider.site.configurationKey)
-                    runCatching { provider.search(request) }.getOrNull()?.items?.firstOrNull()?.let {
-                        found[provider.site.id] = it.detailUrl
-                    }
+        val appContext = context.applicationContext
+        val code = javCode.lowercase().trim()
+        if (code.isBlank()) {
+            Handler(Looper.getMainLooper()).post { callback(emptyMap()) }
+            return
+        }
+
+        val domains = DomainConfig(AdFilterRules(appContext))
+        val missavDomain = domains.getMissAvDomain()
+        val jableDomain = domains.getJableDomain()
+        val mainHandler = Handler(Looper.getMainLooper())
+        val accumulated = java.util.concurrent.ConcurrentHashMap<String, String>()
+        val emittedCount = java.util.concurrent.atomic.AtomicInteger(0)
+        // 兩個主分支：1. 快速純 HTTP 併發組（Jable + JavDay + SupJav + JavRate） 2. WebView 漸進組
+        val remainingBranches = java.util.concurrent.atomic.AtomicInteger(2)
+
+        fun emitNow(newEntries: Map<String, String>) {
+            if (newEntries.isEmpty()) return
+            var changed = false
+            newEntries.forEach { (k, v) ->
+                if (v.isNotBlank() && accumulated.put(k, v) != v) {
+                    changed = true
                 }
-                Handler(Looper.getMainLooper()).post { callback(found) }
+            }
+            if (changed) {
+                emittedCount.incrementAndGet()
+                val snapshot = HashMap(accumulated)
+                mainHandler.post { callback(snapshot) }
             }
         }
+
+        fun finishBranch() {
+            if (remainingBranches.decrementAndGet() == 0 && emittedCount.get() == 0) {
+                mainHandler.post { callback(HashMap(accumulated)) }
+            }
+        }
+
         val isMissav = sourceUrl.contains("missav", ignoreCase = true)
         val isJable  = sourceUrl.contains("jable",  ignoreCase = true)
         val isAvjoy  = sourceUrl.contains("avjoy",  ignoreCase = true)
+        val isJavhd  = sourceUrl.contains("javhdporn", ignoreCase = true)
         val is7mmtv  = sourceUrl.contains("7mmtv", ignoreCase = true) ||
             sourceUrl.contains("7tv", ignoreCase = true)
         val isAvple  = sourceUrl.contains("avple.tv", ignoreCase = true)
         val isWhos   = sourceUrl.contains("whos.tv", ignoreCase = true)
 
-        // ── Jable / MissAV 候選 ───────────────────────────────────────────────
-        val candidates = mutableMapOf<String, String>()
+        // ── 分支 1：快速純 HTTP 併發組（Jable + JavDay + SupJav + JavRate），1~3 秒內即時寫入 ──
+        val providers = runCatching {
+            val sourceHost = runCatching { java.net.URI(sourceUrl).host }.getOrNull().orEmpty()
+            SearchProviderFactory.create(appContext).values.filter {
+                it.site.id in setOf(KEY_JAVDAY, KEY_SUPJAV, KEY_JAVRATE) &&
+                    !it.site.isAllowedHost(sourceHost)
+            }
+        }.getOrDefault(emptyList())
 
-        if (!isJable) {
-            candidates[KEY_JABLE] = "https://jable.tv/videos/$code/"
+        val fastTasksCount = (if (!isJable) 1 else 0) + providers.size
+        if (fastTasksCount == 0) {
+            finishBranch()
+        } else {
+            val fastRemaining = java.util.concurrent.atomic.AtomicInteger(fastTasksCount)
+            fun doneFastOne() {
+                if (fastRemaining.decrementAndGet() == 0) finishBranch()
+            }
+            if (!isJable) {
+                val jableUrl = "https://$jableDomain/videos/$code/"
+                fastHttpExecutor.execute {
+                    try {
+                        if (headRequest(jableUrl)) {
+                            emitNow(mapOf(KEY_JABLE to jableUrl))
+                        }
+                    } finally {
+                        doneFastOne()
+                    }
+                }
+            }
+            providers.forEach { provider ->
+                fastHttpExecutor.execute {
+                    try {
+                        val request = SearchRequest(
+                            java.util.UUID.randomUUID().toString(),
+                            code,
+                            code.uppercase(),
+                            SearchMode.CODE,
+                            listOf(provider.site.id),
+                            provider.site.configurationKey
+                        )
+                        runCatching { provider.search(request) }.getOrNull()?.items?.firstOrNull()?.let { item ->
+                            emitNow(mapOf(provider.site.id to item.detailUrl))
+                        }
+                    } finally {
+                        doneFastOne()
+                    }
+                }
+            }
         }
 
+        // ── 分支 2：WebView 站點漸進組（套用最新網域，每查完一站立刻寫入） ──
+        val missavCandidates = mutableMapOf<String, String>()
         if (isMissav) {
-            if (!sourceUrl.contains("uncensored"))       candidates[KEY_MISSAV_UNCENSORED] = "https://missav.ai/$code-uncensored-leak"
-            if (!sourceUrl.contains("chinese-subtitle")) candidates[KEY_MISSAV_CHINESE]    = "https://missav.ai/$code-chinese-subtitle"
+            if (!sourceUrl.contains("uncensored"))       missavCandidates[KEY_MISSAV_UNCENSORED] = "https://$missavDomain/$code-uncensored-leak"
+            if (!sourceUrl.contains("chinese-subtitle")) missavCandidates[KEY_MISSAV_CHINESE]    = "https://$missavDomain/$code-chinese-subtitle"
             if (sourceUrl.contains("uncensored") || sourceUrl.contains("chinese-subtitle")) {
-                candidates[KEY_MISSAV] = "https://missav.ai/$code"
+                missavCandidates[KEY_MISSAV] = "https://$missavDomain/$code"
             }
         } else {
-            // Jable、AvJoy 或其他來源：全部 MissAV 變體都查
-            candidates[KEY_MISSAV]            = "https://missav.ai/$code"
-            candidates[KEY_MISSAV_UNCENSORED] = "https://missav.ai/$code-uncensored-leak"
-            candidates[KEY_MISSAV_CHINESE]    = "https://missav.ai/$code-chinese-subtitle"
+            missavCandidates[KEY_MISSAV]            = "https://$missavDomain/$code"
+            missavCandidates[KEY_MISSAV_UNCENSORED] = "https://$missavDomain/$code-uncensored-leak"
+            missavCandidates[KEY_MISSAV_CHINESE]    = "https://$missavDomain/$code-chinese-subtitle"
         }
 
-        val isJavhd = sourceUrl.contains("javhdporn", ignoreCase = true)
-
-        Handler(Looper.getMainLooper()).post {
-            // Step 1：依序檢查 Jable / MissAV
+        mainHandler.post {
             checkSequentially(
-                context.applicationContext,
-                candidates.entries.toList(),
-                mutableMapOf()
-            ) { jableMissavFound ->
-                // Step 2：AvJoy 搜尋（來源本身是 AvJoy 則跳過）
-                if (!isAvjoy) {
-                    checkAvJoy(context.applicationContext, code) { avjoyFound ->
-                        // Step 3：JavHD 檢查（來源本身是 JavHD 則跳過）
-                        if (!isJavhd) {
-                            checkJavHD(context, code) { javhdFound ->
-                                checkExtendedSites(context, code, is7mmtv, isAvple, isWhos, jableMissavFound + avjoyFound + javhdFound, extendedCallback)
-                            }
-                        } else {
-                            checkExtendedSites(context, code, is7mmtv, isAvple, isWhos, jableMissavFound + avjoyFound, extendedCallback)
-                        }
+                appContext,
+                missavCandidates.entries.toList(),
+                mutableMapOf(),
+                onEachFound = { k, u -> emitNow(mapOf(k to u)) }
+            ) {
+                fun runExtended() {
+                    checkExtendedSites(
+                        appContext,
+                        code,
+                        is7mmtv,
+                        isAvple,
+                        isWhos,
+                        onEachFound = { k, u -> emitNow(mapOf(k to u)) }
+                    ) {
+                        finishBranch()
                     }
-                } else {
-                    // Step 3：JavHD 檢查
+                }
+                fun runJavHd() {
                     if (!isJavhd) {
-                        checkJavHD(context, code) { javhdFound ->
-                        checkExtendedSites(context, code, is7mmtv, isAvple, isWhos, jableMissavFound + javhdFound, extendedCallback)
+                        checkJavHD(appContext, code) { javhdFound ->
+                            emitNow(javhdFound)
+                            runExtended()
                         }
                     } else {
-                        checkExtendedSites(context, code, is7mmtv, isAvple, isWhos, jableMissavFound, extendedCallback)
+                        runExtended()
                     }
+                }
+                if (!isAvjoy) {
+                    checkAvJoy(appContext, code) { avjoyFound ->
+                        emitNow(avjoyFound)
+                        runJavHd()
+                    }
+                } else {
+                    runJavHd()
                 }
             }
         }
@@ -130,18 +200,17 @@ object CrossSiteChecker {
         skip7mmtv: Boolean,
         skipAvple: Boolean,
         skipWhos: Boolean,
-        seed: Map<String, String>,
-        callback: (Map<String, String>) -> Unit
+        onEachFound: (String, String) -> Unit,
+        onDone: () -> Unit
     ) {
         val domains = DomainConfig(AdFilterRules(context.applicationContext))
-        val found = seed.toMutableMap()
         fun checkWhosIfNeeded() {
             if (skipWhos) {
-                callback(found)
+                onDone()
             } else {
                 checkWhos(context.applicationContext, code, domains.getWhosSearchUrl(code)) { url ->
-                    if (url != null) found[KEY_WHOS] = url
-                    callback(found)
+                    if (url != null) onEachFound(KEY_WHOS, url)
+                    onDone()
                 }
             }
         }
@@ -150,7 +219,7 @@ object CrossSiteChecker {
                 checkWhosIfNeeded()
             } else {
                 checkAvple(context.applicationContext, code, domains.getAvpleSearchUrl(code)) { url ->
-                    if (url != null) found[KEY_AVPLE] = url
+                    if (url != null) onEachFound(KEY_AVPLE, url)
                     checkWhosIfNeeded()
                 }
             }
@@ -159,7 +228,7 @@ object CrossSiteChecker {
             checkAvpleIfNeeded()
         } else {
             check7MmTv(context.applicationContext, code, domains.get7MmTvSearchUrl(code)) { url ->
-                if (url != null) found[KEY_7MMTV] = url
+                if (url != null) onEachFound(KEY_7MMTV, url)
                 checkAvpleIfNeeded()
             }
         }
@@ -231,7 +300,7 @@ object CrossSiteChecker {
         }
 
         val timeout = Runnable { done(null) }
-        handler.postDelayed(timeout, 15_000)
+        handler.postDelayed(timeout, 10_000)
 
         val targetCode = code.uppercase().trim()
         val script = if (is7MmTv) {
@@ -339,13 +408,17 @@ object CrossSiteChecker {
         context: Context,
         remaining: List<Map.Entry<String, String>>,
         found: MutableMap<String, String>,
+        onEachFound: (String, String) -> Unit = { _, _ -> },
         callback: (Map<String, String>) -> Unit
     ) {
         if (remaining.isEmpty()) { callback(found); return }
         val (key, url) = remaining.first().toPair()
         checkSingleUrl(context, key, url) { exists ->
-            if (exists) found[key] = url
-            checkSequentially(context, remaining.drop(1), found, callback)
+            if (exists) {
+                found[key] = url
+                onEachFound(key, url)
+            }
+            checkSequentially(context, remaining.drop(1), found, onEachFound, callback)
         }
     }
 
